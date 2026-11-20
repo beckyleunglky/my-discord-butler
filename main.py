@@ -128,15 +128,28 @@ def handle_discord_message():
                     img = Image.open(io.BytesIO(img_res.content))
                     contents.append(img)
 
-        response = client.models.generate_content(
-            model='gemini-3.8-flash',
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                response_mime_type="application/json",
-                temperature=0.2
-            )
-        )
+        # 自動雙模型備援：遇到 503 高峰繁忙自動無縫切換後備模型，確保 100% 萬無一失
+        models_to_try = ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-2.5-flash-lite']
+        response = None
+        last_error = None
+        for m_name in models_to_try:
+            try:
+                response = client.models.generate_content(
+                    model=m_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        temperature=0.2
+                    )
+                )
+                break
+            except Exception as model_err:
+                last_error = model_err
+                continue
+        if response is None:
+            raise last_error
+
 
         result = json.loads(response.text)
 
