@@ -127,8 +127,14 @@ def process_in_background(data):
                     img = Image.open(io.BytesIO(img_res.content))
                     contents.append(img)
 
-            import time
-            models_to_try = ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.8-flash']
+     import time
+     models_to_try = [
+         'gemini-3.8-flash',
+         'gemini-3.8-flash-lite',
+         'gemini-3.8-pro',
+         'gemini-2.5-pro',
+         'gemini-3.8-flash'
+     ]
 
         response = None
         last_error = None
@@ -146,7 +152,7 @@ def process_in_background(data):
                 break
             except Exception as model_err:
                 last_error = model_err
-                time.sleep(2)
+                time.sleep(3)
                 continue
 
         if response is None:
