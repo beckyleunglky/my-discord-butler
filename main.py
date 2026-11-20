@@ -1,6 +1,8 @@
 import os
 import json
 import io
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import pytz
 import requests
@@ -63,19 +65,23 @@ SYSTEM_PROMPT = """
 - 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 `accounting` 一筆 `出庫`（`消費類別` 填 `醫療與保健`，`數量` 1，`單價` 與 `總金額` 0）。
 """
 
-def read_all_sheets():
-    context_data = {}
-    for sheet_name in ["intake", "medical record", "accounting", "skincare"]:
-        try:
-            res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=10)
-            if res.status_code == 200:
-                values = res.json().get("values", [])
-                if len(values) > 31:
-                    values = [values] + values[-30:]
-                context_data[sheet_name] = values
-        except Exception as e:
-            print(f"讀取 {sheet_name} 失敗: {e}")
-    return context_data
+def fetch_single_sheet(sheet_name):
+    try:
+        res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=8)
+        if res.status_code == 200:
+            values = res.json().get("values", [])
+            if len(values) > 31:
+                values = [values[0]] + values[-30:]
+            return sheet_name, values
+    except Exception as e:
+        print(f"讀取 {sheet_name} 失敗: {e}")
+    return sheet_name, []
+
+def read_all_sheets_fast():
+    sheets = ["intake", "medical record", "accounting", "skincare"]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = executor.map(fetch_single_sheet, sheets)
+    return dict(results)
 
 def write_to_sheet(sheet_name, rows):
     try:
@@ -86,13 +92,7 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
-@app.route('/')
-def home():
-    return "Personal Butler API Brain is 100% Online!"
-
-@app.route('/webhook', methods=['POST'])
-def handle_discord_message():
-    data = request.json or {}
+def process_in_background(data):
     user_text = data.get("content", "")
     channel_name = data.get("channel", "general")
     image_urls = data.get("images", [])
@@ -104,7 +104,7 @@ def handle_discord_message():
     current_time = now_hk.strftime("%H:%M")
 
     try:
-        history_data = read_all_sheets()
+        history_data = read_all_sheets_fast()
 
         user_prompt = f"""
 【系統真實香港時間 (UTC+8)】
@@ -120,16 +120,14 @@ def handle_discord_message():
 """
         contents = [user_prompt]
 
-        # 下載並分析圖片網址
         for img_url in image_urls:
             if img_url:
-                img_res = requests.get(img_url, timeout=15)
+                img_res = requests.get(img_url, timeout=10)
                 if img_res.status_code == 200:
                     img = Image.open(io.BytesIO(img_res.content))
                     contents.append(img)
 
-        # 自動雙模型備援：遇到 503 高峰繁忙自動無縫切換後備模型，確保 100% 萬無一失
-        models_to_try = ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-2.5-flash-lite']
+        models_to_try = ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-2.5-flash']
         response = None
         last_error = None
         for m_name in models_to_try:
@@ -147,9 +145,9 @@ def handle_discord_message():
             except Exception as model_err:
                 last_error = model_err
                 continue
+
         if response is None:
             raise last_error
-
 
         result = json.loads(response.text)
 
@@ -161,18 +159,25 @@ def handle_discord_message():
 
         reply_text = result.get("reply", "✅ 已處理完成！")
 
-        # 直接透過 Discord 官方 Webhook 發送回覆到對應頻道（100% 永不撞 Cloudflare IP）
         if reply_webhook_url:
             for i in range(0, len(reply_text), 1900):
                 requests.post(reply_webhook_url, json={"content": reply_text[i:i+1900]})
-
-        return jsonify({"status": "success", "reply": reply_text})
 
     except Exception as e:
         err_msg = f"⚠️ 處理時發生小狀況：{str(e)}"
         if reply_webhook_url:
             requests.post(reply_webhook_url, json={"content": err_msg})
-        return jsonify({"status": "error", "message": str(e)}), 500
+
+@app.route('/')
+def home():
+    return "Personal Butler API Brain is 100% Online!"
+
+@app.route('/webhook', methods=['POST'])
+def handle_discord_message():
+    data = request.json or {}
+    # 立即於背景啟動處理，0.1 秒內回覆 Make.com 200 OK，100% 永不超時
+    threading.Thread(target=process_in_background, args=(data,), daemon=True).start()
+    return jsonify({"status": "accepted"}), 200
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
