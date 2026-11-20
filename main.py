@@ -1,33 +1,19 @@
 import os
 import json
 import io
-import threading
 from datetime import datetime
 import pytz
 import requests
 from PIL import Image
-from flask import Flask
-import discord
+from flask import Flask, request, jsonify
 from google import genai
 from google.genai import types
 
 # ================= 1. 讀取環境變數 =================
-DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 
-# ================= 2. 24小時不休眠心跳網頁 (Keep-Alive) =================
 app = Flask(__name__)
-
-@app.route('/')
-def home():
-    return "Personal Butler Bot is alive and running 24/7!"
-
-def run_web():
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port)
-
-# ================= 3. 初始化 Gemini 大腦 =================
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 SYSTEM_PROMPT = """
@@ -77,7 +63,6 @@ SYSTEM_PROMPT = """
 - 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 `accounting` 一筆 `出庫`（`消費類別` 填 `醫療與保健`，`數量` 1，`單價` 與 `總金額` 0）。
 """
 
-# ================= 4. Google Sheets 讀寫函數 =================
 def read_all_sheets():
     context_data = {}
     for sheet_name in ["intake", "medical record", "accounting", "skincare"]:
@@ -86,7 +71,7 @@ def read_all_sheets():
             if res.status_code == 200:
                 values = res.json().get("values", [])
                 if len(values) > 31:
-                    values = [values[0]] + values[-30:]
+                    values = [values] + values[-30:]
                 context_data[sheet_name] = values
         except Exception as e:
             print(f"讀取 {sheet_name} 失敗: {e}")
@@ -101,32 +86,27 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
-# ================= 5. Discord Bot 設定 =================
-intents = discord.Intents.default()
-intents.message_content = True
-bot = discord.Client(intents=intents)
+@app.route('/')
+def home():
+    return "Personal Butler API Brain is 100% Online!"
 
-@bot.event
-async def on_ready():
-    print(f"✅ {bot.user} 已成功上線並 24 小時監聽所有 Text Channels！")
-
-@bot.event
-async def on_message(message):
-    if message.author == bot.user:
-        return
+@app.route('/webhook', methods=['POST'])
+def handle_discord_message():
+    data = request.json or {}
+    user_text = data.get("content", "")
+    channel_name = data.get("channel", "general")
+    image_urls = data.get("images", [])
+    reply_webhook_url = data.get("reply_webhook", "")
 
     hk_tz = pytz.timezone('Asia/Hong_Kong')
     now_hk = datetime.now(hk_tz)
     current_date = now_hk.strftime("%Y-%m-%d")
     current_time = now_hk.strftime("%H:%M")
 
-    channel_name = getattr(message.channel, 'name', 'DM私訊')
+    try:
+        history_data = read_all_sheets()
 
-    async with message.channel.typing():
-        try:
-            history_data = read_all_sheets()
-
-            user_prompt = f"""
+        user_prompt = f"""
 【系統真實香港時間 (UTC+8)】
 今日日期：{current_date}
 當前時間：{current_time}
@@ -136,41 +116,51 @@ async def on_message(message):
 {json.dumps(history_data, ensure_ascii=False)}
 
 【用戶最新訊息】
-{message.content}
+{user_text}
 """
-            contents = [user_prompt]
+        contents = [user_prompt]
 
-            for attachment in message.attachments:
-                if attachment.content_type and attachment.content_type.startswith("image/"):
-                    img_bytes = await attachment.read()
-                    img = Image.open(io.BytesIO(img_bytes))
+        # 下載並分析圖片網址
+        for img_url in image_urls:
+            if img_url:
+                img_res = requests.get(img_url, timeout=15)
+                if img_res.status_code == 200:
+                    img = Image.open(io.BytesIO(img_res.content))
                     contents.append(img)
 
-            response = client.models.generate_content(
-                model='gemini-2.5-flash',
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    temperature=0.2
-                )
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                response_mime_type="application/json",
+                temperature=0.2
             )
+        )
 
-            result = json.loads(response.text)
+        result = json.loads(response.text)
 
-            for write_job in result.get("writes", []):
-                target_sheet = write_job.get("sheet")
-                rows_to_add = write_job.get("rows", [])
-                if target_sheet and rows_to_add:
-                    write_to_sheet(target_sheet, rows_to_add)
+        for write_job in result.get("writes", []):
+            target_sheet = write_job.get("sheet")
+            rows_to_add = write_job.get("rows", [])
+            if target_sheet and rows_to_add:
+                write_to_sheet(target_sheet, rows_to_add)
 
-            reply_text = result.get("reply", "✅ 已處理完成！")
+        reply_text = result.get("reply", "✅ 已處理完成！")
+
+        # 直接透過 Discord 官方 Webhook 發送回覆到對應頻道（100% 永不撞 Cloudflare IP）
+        if reply_webhook_url:
             for i in range(0, len(reply_text), 1900):
-                await message.channel.send(reply_text[i:i+1900])
+                requests.post(reply_webhook_url, json={"content": reply_text[i:i+1900]})
 
-        except Exception as e:
-            await message.channel.send(f"⚠️ 處理時發生小狀況：{str(e)}")
+        return jsonify({"status": "success", "reply": reply_text})
+
+    except Exception as e:
+        err_msg = f"⚠️ 處理時發生小狀況：{str(e)}"
+        if reply_webhook_url:
+            requests.post(reply_webhook_url, json={"content": err_msg})
+        return jsonify({"status": "error", "message": str(e)}), 500
 
 if __name__ == "__main__":
-    threading.Thread(target=run_web, daemon=True).start()
-    bot.run(DISCORD_TOKEN)
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host='0.0.0.0', port=port)
