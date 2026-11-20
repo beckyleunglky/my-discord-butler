@@ -85,7 +85,6 @@ def read_all_sheets():
             res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=10)
             if res.status_code == 200:
                 values = res.json().get("values", [])
-                # 只取標題列與最近 30 筆紀錄，保持速度極快
                 if len(values) > 31:
                     values = [values[0]] + values[-30:]
                 context_data[sheet_name] = values
@@ -113,11 +112,9 @@ async def on_ready():
 
 @bot.event
 async def on_message(message):
-    # 忽略 Bot 自己發出的訊息，防止死循環
     if message.author == bot.user:
         return
 
-    # 取得準確香港時間 (UTC+8)
     hk_tz = pytz.timezone('Asia/Hong_Kong')
     now_hk = datetime.now(hk_tz)
     current_date = now_hk.strftime("%Y-%m-%d")
@@ -127,7 +124,6 @@ async def on_message(message):
 
     async with message.channel.typing():
         try:
-            # 讀取現有表格歷史數據供 AI 統計對比
             history_data = read_all_sheets()
 
             user_prompt = f"""
@@ -144,7 +140,6 @@ async def on_message(message):
 """
             contents = [user_prompt]
 
-            # 若有附帶相片（食物、輕牛截圖、驗血報告、皮膚相、收據），下載傳給 Gemini
             for attachment in message.attachments:
                 if attachment.content_type and attachment.content_type.startswith("image/"):
                     img_bytes = await attachment.read()
@@ -163,14 +158,12 @@ async def on_message(message):
 
             result = json.loads(response.text)
 
-            # 執行寫入 Google Sheets
             for write_job in result.get("writes", []):
                 target_sheet = write_job.get("sheet")
                 rows_to_add = write_job.get("rows", [])
                 if target_sheet and rows_to_add:
                     write_to_sheet(target_sheet, rows_to_add)
 
-            # 取得回覆文字，若超過 1900 字自動分段發送（防 Discord 2000 字上限報錯）
             reply_text = result.get("reply", "✅ 已處理完成！")
             for i in range(0, len(reply_text), 1900):
                 await message.channel.send(reply_text[i:i+1900])
