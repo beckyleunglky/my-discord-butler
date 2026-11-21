@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,7 @@ SYSTEM_PROMPT = """
 極度精簡、直接了當，問乜答乜，嚴禁講任何開場白（如「你好」）或結尾廢話（如「請隨時告訴我」）。
 若用戶訊息包含任何飲食、身體數據、開支、庫存或護膚內容，你必須在 "writes" 陣列填入對應資料寫入表格，絕對不可留空！
 
-你必須嚴格輸出 JSON 格式（不要包含 markdown 標記），結構如下：
+你必須嚴格輸出純 JSON 格式（不要加任何其他解釋文字），結構如下：
 {
   "writes": [
     {
@@ -68,7 +69,7 @@ def fetch_single_sheet(sheet_name):
         if res.status_code == 200:
             values = res.json().get("values", [])
             if len(values) > 31:
-                values = [values[0]] + values[-30:]
+                values = [values] + values[-30:]
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -88,6 +89,15 @@ def write_to_sheet(sheet_name, rows):
     except Exception as e:
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
+
+def extract_json_safely(raw_text):
+    # 清除思考模型可能附帶的 <think>...</think> 標籤
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return json.loads(cleaned[start:end+1])
+    raise Exception("AI 未回傳有效 JSON 格式")
 
 def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
@@ -110,42 +120,32 @@ def call_groq_ai(user_prompt, valid_image_urls):
         user_content = [{"type": "text", "text": user_prompt}]
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
-        last_err = ""
-        for candidate in avail_ids:
-            payload = {
-                "model": candidate,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": user_content}
-                ],
-                "response_format": {"type": "json_object"},
-                "temperature": 0.1,
-                "max_tokens": 500
-            }
-            res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
-            if res.status_code == 200:
-                first_choice = next(iter(res.json()["choices"]))
-                return first_choice["message"]["content"]
-            last_err = res.text
-        raise Exception(f"目前 Groq 免費帳號暫無可用視覺模型（僅支援純文字）。詳情: {last_err}")
+        candidates = avail_ids
     else:
-        smart_models = [m for m in avail_ids if ("70b" in m or "120b" in m or "maverick" in m) and "qwen" not in m]
-        model_name = next(iter(smart_models)) if smart_models else next(iter(avail_ids))
+        # 優先將非思考型大模型排在最前，思考型放後備，確保速度快且不爆 token
+        non_thinking = [m for m in avail_ids if "qwen" not in m and ("70b" in m or "120b" in m or "maverick" in m or "scout" in m or "gpt-oss" in m)]
+        others = [m for m in avail_ids if m not in non_thinking]
+        candidates = non_thinking + others
+        user_content = user_prompt
+
+    last_err = ""
+    for model_name in candidates:
         payload = {
             "model": model_name,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": user_content}
             ],
-            "response_format": {"type": "json_object"},
             "temperature": 0.1,
-            "max_tokens": 500
+            "max_tokens": 800
         }
         res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
-        if res.status_code != 200:
-            raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
-        first_choice = next(iter(res.json()["choices"]))
-        return first_choice["message"]["content"]
+        if res.status_code == 200:
+            first_choice = next(iter(res.json()["choices"]))
+            return first_choice["message"]["content"]
+        last_err = f"({res.status_code}) {res.text}"
+
+    raise Exception(f"Groq 模型暫時繁忙: {last_err}")
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -186,8 +186,8 @@ def handle_slash_command_bg(interaction_data):
 【用戶最新訊息】
 {user_text}
 """
-        raw_reply_json = call_groq_ai(user_prompt, valid_image_urls)
-        result = json.loads(raw_reply_json)
+        raw_reply_text = call_groq_ai(user_prompt, valid_image_urls)
+        result = extract_json_safely(raw_reply_text)
 
         write_failed = False
         for write_job in result.get("writes", []):
@@ -272,9 +272,6 @@ def interactions():
 
     return jsonify({"type": 1})
 
-
-
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     app.run(host='0.0.0.0', port=port)
-
