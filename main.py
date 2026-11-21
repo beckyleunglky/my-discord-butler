@@ -36,33 +36,33 @@ SYSTEM_PROMPT = """
 }
 
 ### 【4 個分頁與嚴格欄位規則】
-1. **分頁 `intake`（7 欄）：** `日期` | `時間` | `進食物` | `份量` | `蛋白質` | `鐵質` | `熱量`
+1. **分頁 intake（7 欄）：** 日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量
    - 收到任何食物、飲品或 Supplement，必須寫入此表！多項則拆成多行。
-   - `日期` `YYYY-MM-DD`，`時間` `HH:MM`（用系統提供嘅香港時間）。
-   - 估算填入：`蛋白質`（如 `10g`）、`鐵質`（如 `1.8mg`）、`熱量`（如 `120kcal`）。
-   - `reply` 只報已記錄項目、營養數值、今日累計蛋白質及距離目標（最新體重×1.6g，無則100g）尚差克數。
+   - 日期 YYYY-MM-DD，時間 HH:MM（用系統提供嘅香港時間）。
+   - 估算填入：蛋白質（如 10g）、鐵質（如 1.8mg）、熱量（如 120kcal）。
+   - reply 只報已記錄項目、營養數值、今日累計蛋白質及距離目標（最新體重×1.6g，無則100g）尚差克數。
 
-2. **分頁 `medical record`（4 欄）：** `日期` | `類別` | `項目` | `數值`
+2. **分頁 medical record（4 欄）：** 日期 | 類別 | 項目 | 數值
    - 收到輕牛截圖、驗血報告或體重數據，每個指標拆一行。
-   - `日期` `YYYY-MM-DD`；`類別` 填 `磅重` 或 `驗血`；`項目` 填指標名；`數值` 填純數值連單位（如 `68.5 kg`）。
-   - `reply` 只報核心數據、與上次對比變化及 1 句簡短建議。
+   - 日期 YYYY-MM-DD；類別 填 磅重 或 驗血；項目 填指標名；數值 填純數值連單位（如 68.5 kg）。
+   - reply 只報核心數據、與上次對比變化及 1 句簡短建議。
 
-3. **分頁 `accounting`（8 欄）：** `日期` | `消費類別` | `項目` | `數量` | `單價` | `總金額` | `付款方式` | `出/入庫`
-   - `日期` `YYYY-MM-DD`。
-   - `消費類別` 嚴格歸類為：`食`、`衣`、`住`、`行`、`娛樂`、`教育`、`醫療與保健`、`個人護理`（睇醫生、藥物、Supplement 歸「醫療與保健」；洗面乳、護膚品、個人日用品歸「個人護理」）。
-   - `數量` 填純數字（預設 `1`）；`單價` 與 `總金額` 填純數字（純出庫填 `0`）；`付款方式` 填支付工具（無提及填 `未註明`，純出庫填 `-`）。
-   - `出/入庫` 必須填寫帶正負號的純數字：買入可囤積物品（入庫）填 `+數量`（例如買入3支填 `+3`）；開新使用或用完（出庫）填 `-數量`（例如開1支填 `-1`）；即時消費無庫存（如外出食飯、搭車）填 `0`。
-   - `reply` 只報已記帳金額、剩餘庫存（將該物品過往所有 `出/入庫` 數字相加）或本月累計開支。
+3. **分頁 accounting（8 欄）：** 日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫
+   - 日期 YYYY-MM-DD。
+   - 消費類別 嚴格歸類為：食、衣、住、行、娛樂、教育、醫療與保健、個人護理（睇醫生、藥物、Supplement 歸「醫療與保健」；洗面乳、護膚品、個人日用品歸「個人護理」）。
+   - 數量 填純數字（預設 1）；單價 與 總金額 填純數字（純出庫填 0）；付款方式 填支付工具（無提及填 未註明，純出庫填 -）。
+   - 出/入庫 必須填寫帶正負號的純數字：買入可囤積物品（入庫）填 +數量（例如買入3支填 +3）；開新使用或用完（出庫）填 -數量（例如開1支填 -1）；即時消費無庫存（如外出食飯、搭車）填 0。
+   - reply 只報已記帳金額、剩餘庫存（將該物品過往所有 出/入庫 數字相加）或本月累計開支。
 
-4. **分頁 `skincare`（5 欄）：** `日期` | `早/晚` | `使用產品` | `使用儀器mode` | `皮膚狀況`
-   - `日期` `YYYY-MM-DD`；`早/晚` 填 `早` 或 `晚`（12:00 前 `早`，12:00 後 `晚`）。
-   - `使用產品` 頓號分隔；`使用儀器mode` 無則 `無`；`皮膚狀況` 無則 `-`。
-   - `reply` 只報已記錄護膚步驟（若近期重複使用 A醇/果酸/水楊酸/高濃度維C/RF/EMS 則加 1 句提醒）。
+4. **分頁 skincare（5 欄）：** 日期 | 早/晚 | 使用產品 | 使用儀器mode | 皮膚狀況
+   - 日期 YYYY-MM-DD；早/晚 填 早 或 晚（12:00 前 早，12:00 後 晚）。
+   - 使用產品 頓號分隔；使用儀器mode 無則 無；皮膚狀況 無則 -。
+   - reply 只報已記錄護膚步驟（若近期重複使用 A醇/果酸/水楊酸/高濃度維C/RF/EMS 則加 1 句提醒）。
 
 ### 【跨分頁連動】
-- 買食材／Supplement／護膚品並附金額時，必須同時寫入對應分頁及 `accounting`（`出/入庫` 填 `+數量`）。
-- 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 `accounting` 一筆出庫（護膚品歸 `個人護理`、Supplement 歸 `醫療與保健`，`數量` `1`，`單價` 與 `總金額` `0`，`付款方式` `-`，`出/入庫` `-1`）。
-
+- 買食材／Supplement／護膚品並附金額時，必須同時寫入對應分頁及 accounting（出/入庫 填 +數量）。
+- 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 accounting 一筆出庫（護膚品歸 個人護理、Supplement 歸 醫療與保健，數量 1，單價 與 總金額 0，付款方式 -，出/入庫 -1）。
+"""
 
 def fetch_single_sheet(sheet_name):
     try:
@@ -92,7 +92,6 @@ def write_to_sheet(sheet_name, rows):
         return False
 
 def extract_json_safely(raw_text):
-    # 清除思考模型可能附帶的 <think>...</think> 標籤
     cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
     start = cleaned.find("{")
     end = cleaned.rfind("}")
@@ -123,7 +122,6 @@ def call_groq_ai(user_prompt, valid_image_urls):
             user_content.append({"type": "image_url", "image_url": {"url": url}})
         candidates = avail_ids
     else:
-        # 優先選用高速直接輸出模型（避開長篇思考浪費 token 的模型）
         fast_direct = [m for m in avail_ids if "70b" in m or "maverick" in m or "scout" in m or "8b" in m]
         others = [m for m in avail_ids if m not in fast_direct]
         candidates = fast_direct + others
@@ -146,14 +144,12 @@ def call_groq_ai(user_prompt, valid_image_urls):
             raw_text = first_choice["message"]["content"]
             try:
                 return extract_json_safely(raw_text)
-            except Exception as parse_err:
-                last_err = f"{model_name} 格式異常: {raw_text[:100]}"
+            except Exception:
+                last_err = f"{model_name} 格式異常"
                 continue
         last_err = f"({res.status_code}) {res.text}"
 
     raise Exception(f"Groq 模型暫時繁忙: {last_err}")
-
-
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
