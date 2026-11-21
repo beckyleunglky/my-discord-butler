@@ -68,7 +68,7 @@ def fetch_single_sheet(sheet_name):
         if res.status_code == 200:
             values = res.json().get("values", [])
             if len(values) > 31:
-                values = [values] + values[-30:]
+                values = [values[0]] + values[-30:]
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -119,7 +119,8 @@ def call_groq_ai(user_prompt, valid_image_urls):
                     {"role": "user", "content": user_content}
                 ],
                 "response_format": {"type": "json_object"},
-                "temperature": 0.1
+                "temperature": 0.1,
+                "max_tokens": 500
             }
             res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
             if res.status_code == 200:
@@ -128,7 +129,7 @@ def call_groq_ai(user_prompt, valid_image_urls):
             last_err = res.text
         raise Exception(f"目前 Groq 免費帳號暫無可用視覺模型（僅支援純文字）。詳情: {last_err}")
     else:
-        smart_models = [m for m in avail_ids if "70b" in m or "120b" in m or "qwen" in m or "maverick" in m]
+        smart_models = [m for m in avail_ids if ("70b" in m or "120b" in m or "maverick" in m) and "qwen" not in m]
         model_name = next(iter(smart_models)) if smart_models else next(iter(avail_ids))
         payload = {
             "model": model_name,
@@ -137,7 +138,8 @@ def call_groq_ai(user_prompt, valid_image_urls):
                 {"role": "user", "content": user_prompt}
             ],
             "response_format": {"type": "json_object"},
-            "temperature": 0.1
+            "temperature": 0.1,
+            "max_tokens": 500
         }
         res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
         if res.status_code != 200:
@@ -221,7 +223,6 @@ def setup_commands():
     url = "https://" + "/".join(["discord.com", "api", "v10", "applications", app_id, "commands"])
     headers = {"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}
 
-    # 用 PUT 批量覆蓋，自動清除所有舊指令（/cancel_oauth, /clear, /log），只保留 /t 同 /p
     commands_list = [
         {
             "name": "t",
@@ -270,6 +271,8 @@ def interactions():
         return jsonify({"type": 5})
 
     return jsonify({"type": 1})
+
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
