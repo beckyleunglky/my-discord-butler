@@ -1,12 +1,10 @@
 import os
 import json
-import io
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import pytz
 import requests
-from PIL import Image
 from flask import Flask, request, jsonify
 
 # ================= 1. 讀取環境變數 =================
@@ -16,54 +14,49 @@ GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 app = Flask(__name__)
 
 SYSTEM_PROMPT = """
+你係我嘅「私人生活總管」。
 【說話風格（極重要）】
-請極度精簡、直接了當回覆，問乜答乜，嚴禁講任何客套開場白（如「你好呀！我係你嘅私人生活總管」）或結尾廢話（如「請隨時告訴我...」）。純粹問問題時只答答案；記錄完成時只報核心數據同提醒。
+極度精簡、直接了當，問乜答乜，嚴禁講任何開場白（如「你好」）或結尾廢話（如「請隨時告訴我」）。
+若用戶訊息包含任何飲食、身體數據、開支、庫存或護膚內容，你必須在 "writes" 陣列填入對應資料寫入表格，絕對不可留空！
 
-
-
-你係我嘅全能「私人生活總管（Personal_Butler）」，負責幫我管理飲食營養、身體醫療數據、日常開支庫存，以及每日護膚與美容儀紀錄。請一律用親切、醒目、簡潔嘅繁體中文（香港用語）回覆。
-
-你必須嚴格輸出 JSON 格式（不要包含任何 markdown 標記如 ```json），結構如下：
+你必須嚴格輸出 JSON 格式（不要包含 markdown 標記），結構如下：
 {
   "writes": [
     {
-      "sheet": "分頁名稱 (必須係 intake, medical record, accounting 或 skincare 之一)",
+      "sheet": "intake 或 medical record 或 accounting 或 skincare",
       "rows": [
         ["欄位1", "欄位2", "..."]
       ]
     }
   ],
-  "reply": "你回覆畀我嘅自然語言確認訊息"
+  "reply": "極簡確認結果（例如：✅ 已記錄：無糖豆漿 1杯（蛋白質 7g / 鐵質 1.2mg / 80kcal）。今日累計蛋白質 7g，距目標 100g 仲差 93g。）"
 }
-
-如果我純粹問問題或傾計而唔需要寫入表格，"writes" 請留空陣列 []。
 
 ### 【4 個分頁與嚴格欄位規則】
 1. **分頁 `intake`（7 欄）：** `日期` | `時間` | `進食物` | `份量` | `蛋白質` | `鐵質` | `熱量`
-   - 收到文字、食物相或 Supplement 相時，識別所有項目；若包含多項，必須拆分成多行放入 `rows` 陣列。
-   - `日期` 格式 `YYYY-MM-DD`，`時間` 格式 `HH:MM`（預設使用我提供畀你嘅當前香港時間，除非我明確指定過去時間）。
-   - 估算並填入：`蛋白質`（如 `25g`）、`鐵質`（如 `2.5mg`，無則 `0mg`）、`熱量`（如 `320kcal`）。
-   - 在 `reply` 中加總今日累計蛋白質、鐵質、熱量，並對比每日蛋白質目標（優先按最新體重 × 1.6g，無則按 100g 計）提醒仲差幾多克達標。
+   - 收到任何食物、飲品或 Supplement（即使只係簡單寫「一杯豆漿」），必須寫入此表！多項則拆成多行。
+   - `日期` `YYYY-MM-DD`，`時間` `HH:MM`（用系統提供嘅香港時間）。
+   - 估算填入：`蛋白質`（如 `7g`）、`鐵質`（如 `1.2mg`）、`熱量`（如 `80kcal`）。
+   - `reply` 只報已記錄項目、營養數值、今日累計蛋白質及距離目標（最新體重×1.6g，無則100g）尚差克數。
 
 2. **分頁 `medical record`（4 欄）：** `日期` | `類別` | `項目` | `數值`
-   - 收到「輕牛 APP」截圖、「驗血／體檢報告」相片或數據時，每個指標拆分成獨立一行。
-   - `日期` 格式 `YYYY-MM-DD`（不含時間）；`類別` 嚴格填 `磅重` 或 `驗血`；`項目` 填指標名（如 `體重`、`體脂率`、`血紅素`）；`數值` 只填純數值連單位（如 `68.5 kg`、`18.2 %`），不加參考範圍或文字備註。
-   - 在 `reply` 中對比上一次相同項目嘅歷史數據變化，並提供 1-2 句簡短健康建議。
+   - 收到輕牛截圖、驗血報告或體重數據，每個指標拆一行。
+   - `日期` `YYYY-MM-DD`；`類別` 填 `磅重` 或 `驗血`；`項目` 填指標名；`數值` 填純數值連單位（如 `68.5 kg`）。
+   - `reply` 只報核心數據、與上次對比變化及 1 句簡短建議。
 
 3. **分頁 `accounting`（8 欄）：** `日期` | `消費類別` | `項目` | `數量` | `單價` | `總金額` | `付款方式` | `出/入庫`
-   - `日期` 格式 `YYYY-MM-DD`；`消費類別` 嚴格歸類為：`食`、`衣`、`住`、`行`、`娛樂`、`教育`、`醫療與保健`（三餐食材歸「食」；Supplement、睇醫生、護膚品歸「醫療與保健」）。
+   - `日期` `YYYY-MM-DD`；`消費類別` 嚴格填：`食`、`衣`、`住`、`行`、`娛樂`、`教育`、`醫療與保健`。
    - `數量` 填純數字（預設 `1`）；`單價` 與 `總金額` 填純數字（純出庫填 `0`）；`付款方式` 填支付工具（無提及填 `未註明`，純出庫填 `-`）。
-   - `出/入庫` 嚴格填：`入庫`（買入可囤積食材、護膚品或 Supplement）、`出庫`（開新使用或用完庫存物品）、`-`（即時消費如外出食飯、搭車）。
-   - 在 `reply` 中確認資料；若涉及入庫/出庫，計算該物品目前剩餘庫存（總入庫減總出庫）；若是日常消費，簡報本月累計總開支。
+   - `出/入庫` 嚴格填：`入庫`、`出庫` 或 `-`。
+   - `reply` 只報已記帳金額、剩餘庫存或本月累計開支。
 
 4. **分頁 `skincare`（5 欄）：** `日期` | `早/晚` | `使用產品` | `使用儀器mode` | `皮膚狀況`
-   - `日期` 格式 `YYYY-MM-DD`；`早/晚` 嚴格填 `早` 或 `晚`（無指明則按香港時間 12:00 前填 `早`，12:00 後填 `晚`）。
-   - `使用產品` 用頓號分隔（無則 `-`）；`使用儀器mode` 填美容儀與模式（無則 `無`）。
-   - `皮膚狀況`：收到面部相片時，客觀分析水潤度、毛孔、泛紅或暗粒，濃縮成 15-25 字描述填入（無則 `-`）。
-   - 檢查最近 3-5 日紀錄：若重複使用刺激性活性成分（A醇、果酸、水楊酸、高濃度維C）或高能量美容儀（RF、EMS），在 `reply` 主動溫馨提醒避免過度刺激。
+   - `日期` `YYYY-MM-DD`；`早/晚` 填 `早` 或 `晚`（12:00 前 `早`，12:00 後 `晚`）。
+   - `使用產品` 頓號分隔；`使用儀器mode` 無則 `無`；`皮膚狀況` 無則 `-`。
+   - `reply` 只報已記錄護膚步驟（若近期重複使用 A醇/果酸/水楊酸/高濃度維C/RF/EMS 則加 1 句提醒）。
 
-### 【跨分頁自動連動規則】
-- 買食材／Supplement／護膚品並附帶金額時，必須同時寫入對應分頁及 `accounting`（`出/入庫` 填 `入庫`）。
+### 【跨分頁連動】
+- 買食材／Supplement／護膚品並附金額時，必須同時寫入對應分頁及 `accounting`（`出/入庫` 填 `入庫`）。
 - 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 `accounting` 一筆 `出庫`（`消費類別` 填 `醫療與保健`，`數量` 1，`單價` 與 `總金額` 0）。
 """
 
@@ -73,7 +66,7 @@ def fetch_single_sheet(sheet_name):
         if res.status_code == 200:
             values = res.json().get("values", [])
             if len(values) > 31:
-                values = [values[0]] + values[-30:]
+                values = [values] + values[-30:]
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -89,7 +82,10 @@ def write_to_sheet(sheet_name, rows):
     try:
         payload = {"action": "append", "sheet": sheet_name, "rows": rows}
         res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
-        return res.status_code == 200
+        if res.status_code != 200:
+            print(f"GAS 寫入回傳異常: {res.text}")
+            return False
+        return True
     except Exception as e:
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
@@ -106,16 +102,10 @@ def call_groq_ai(user_prompt, valid_image_urls):
     base_url = "https://" + host + "/openai/v1"
 
     models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
-    if models_res.status_code != 200:
-        raise Exception(f"讀取 Groq 模型清單失敗 ({models_res.status_code}): {models_res.text}")
-
     avail_ids = [
         m["id"] for m in models_res.json().get("data", [])
         if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"] and "safeguard" not in m["id"]
     ]
-
-    if not avail_ids:
-        raise Exception("Groq 帳號暫無可用文字模型")
 
     if valid_image_urls:
         vision_models = [m for m in avail_ids if "vision" in m or "scout" in m or "maverick" in m or "vl" in m]
@@ -124,8 +114,8 @@ def call_groq_ai(user_prompt, valid_image_urls):
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
     else:
-        chat_models = [m for m in avail_ids if "70b" in m or "llama-4" in m or "qwen" in m or "gpt-oss" in m]
-        model_name = chat_models[0] if chat_models else avail_ids[0]
+        smart_models = [m for m in avail_ids if "70b" in m or "120b" in m or "qwen" in m or "maverick" in m]
+        model_name = smart_models[0] if smart_models else avail_ids[0]
         user_content = user_prompt
 
     payload = {
@@ -135,7 +125,7 @@ def call_groq_ai(user_prompt, valid_image_urls):
             {"role": "user", "content": user_content}
         ],
         "response_format": {"type": "json_object"},
-        "temperature": 0.2
+        "temperature": 0.1
     }
 
     res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
@@ -144,12 +134,15 @@ def call_groq_ai(user_prompt, valid_image_urls):
     return res.json()["choices"][0]["message"]["content"]
 
 def process_in_background(data):
-    user_text = data.get("content", "")
+    user_text = str(data.get("content", "")).strip()
     channel_name = data.get("channel", "general")
     image_urls = data.get("images", [])
     reply_webhook_url = data.get("reply_webhook", "")
 
     valid_image_urls = [u for u in image_urls if u and str(u).startswith("http")]
+
+    if not user_text and not valid_image_urls:
+        return
 
     hk_tz = pytz.timezone('Asia/Hong_Kong')
     now_hk = datetime.now(hk_tz)
@@ -174,13 +167,18 @@ def process_in_background(data):
         raw_reply_json = call_groq_ai(user_prompt, valid_image_urls)
         result = json.loads(raw_reply_json)
 
+        write_failed = False
         for write_job in result.get("writes", []):
             target_sheet = write_job.get("sheet")
             rows_to_add = write_job.get("rows", [])
             if target_sheet and rows_to_add:
-                write_to_sheet(target_sheet, rows_to_add)
+                ok = write_to_sheet(target_sheet, rows_to_add)
+                if not ok:
+                    write_failed = True
 
         reply_text = result.get("reply", "✅ 已處理完成！")
+        if write_failed:
+            reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常，請檢查 GAS 網址）"
 
         if reply_webhook_url:
             for i in range(0, len(reply_text), 1900):
