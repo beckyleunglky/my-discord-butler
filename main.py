@@ -196,9 +196,27 @@ def handle_slash_command_bg(interaction_data):
     except Exception as e:
         requests.post(followup_url, json={"content": f"⚠️ 處理時發生小狀況：{str(e)}"})
 
-@app.route('/')
-def home():
-    return "Personal Butler Discord Direct Slash API is Online!"
+@app.route('/setup')
+def setup_commands():
+    app_id = os.environ.get("DISCORD_APP_ID")
+    bot_token = os.environ.get("DISCORD_TOKEN")
+    if not app_id or not bot_token:
+        return "Missing DISCORD_APP_ID or DISCORD_TOKEN in Render Environment", 400
+    url = f"https://discord.com{app_id}/commands"
+    headers = {"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}
+    command_data = {
+        "name": "log",
+        "description": "記錄飲食、體重驗血、開支庫存或護膚美容",
+        "integration_types":,
+        "contexts":,
+        "options": [
+            {"name": "text", "description": "輸入文字紀錄或問題（例如：300ml無糖豆漿）", "type": 3, "required": False},
+            {"name": "image", "description": "上傳相片（食物、輕牛截圖、驗血報告、皮膚或收據）", "type": 11, "required": False}
+        ]
+    }
+    res = requests.post(url, headers=headers, json=command_data)
+    return jsonify({"status": res.status_code, "discord_response": res.json()})
+
 
 @app.route('/interactions', methods=['POST'])
 def interactions():
