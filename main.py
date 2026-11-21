@@ -6,8 +6,11 @@ from datetime import datetime
 import pytz
 import requests
 from flask import Flask, request, jsonify
+from nacl.signing import VerifyKey
+from nacl.exceptions import BadSignatureError
 
 # ================= 1. 讀取環境變數 =================
+DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 
@@ -34,7 +37,7 @@ SYSTEM_PROMPT = """
 
 ### 【4 個分頁與嚴格欄位規則】
 1. **分頁 `intake`（7 欄）：** `日期` | `時間` | `進食物` | `份量` | `蛋白質` | `鐵質` | `熱量`
-   - 收到任何食物、飲品或 Supplement（即使只係簡單寫「一杯豆漿」），必須寫入此表！多項則拆成多行。
+   - 收到任何食物、飲品或 Supplement，必須寫入此表！多項則拆成多行。
    - `日期` `YYYY-MM-DD`，`時間` `HH:MM`（用系統提供嘅香港時間）。
    - 估算填入：`蛋白質`（如 `7g`）、`鐵質`（如 `1.2mg`）、`熱量`（如 `80kcal`）。
    - `reply` 只報已記錄項目、營養數值、今日累計蛋白質及距離目標（最新體重×1.6g，無則100g）尚差克數。
@@ -82,10 +85,7 @@ def write_to_sheet(sheet_name, rows):
     try:
         payload = {"action": "append", "sheet": sheet_name, "rows": rows}
         res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
-        if res.status_code != 200:
-            print(f"GAS 寫入回傳異常: {res.text}")
-            return False
-        return True
+        return res.status_code == 200
     except Exception as e:
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
@@ -133,16 +133,26 @@ def call_groq_ai(user_prompt, valid_image_urls):
         raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
     return res.json()["choices"][0]["message"]["content"]
 
-def process_in_background(data):
-    user_text = str(data.get("content", "")).strip()
-    channel_name = data.get("channel", "general")
-    image_urls = data.get("images", [])
-    reply_webhook_url = data.get("reply_webhook", "")
+def handle_slash_command_bg(interaction_data):
+    app_id = interaction_data.get("application_id")
+    token = interaction_data.get("token")
+    followup_url = f"https://discord.com{app_id}/{token}"
 
-    valid_image_urls = [u for u in image_urls if u and str(u).startswith("http")]
+    data = interaction_data.get("data", {})
+    options = data.get("options", [])
+    resolved_attachments = data.get("resolved", {}).get("attachments", {})
 
-    if not user_text and not valid_image_urls:
-        return
+    user_text = ""
+    valid_image_urls = []
+
+    for opt in options:
+        if opt.get("name") == "text":
+            user_text = str(opt.get("value", "")).strip()
+        elif opt.get("name") == "image":
+            att_id = opt.get("value")
+            att_info = resolved_attachments.get(att_id, {})
+            if att_info.get("url"):
+                valid_image_urls.append(att_info["url"])
 
     hk_tz = pytz.timezone('Asia/Hong_Kong')
     now_hk = datetime.now(hk_tz)
@@ -151,12 +161,10 @@ def process_in_background(data):
 
     try:
         history_data = read_all_sheets_fast()
-
         user_prompt = f"""
 【系統真實香港時間 (UTC+8)】
 今日日期：{current_date}
 當前時間：{current_time}
-發送頻道：#{channel_name}
 
 【各分頁現有歷史數據參考】
 {json.dumps(history_data, ensure_ascii=False)}
@@ -172,32 +180,52 @@ def process_in_background(data):
             target_sheet = write_job.get("sheet")
             rows_to_add = write_job.get("rows", [])
             if target_sheet and rows_to_add:
-                ok = write_to_sheet(target_sheet, rows_to_add)
-                if not ok:
+                if not write_to_sheet(target_sheet, rows_to_add):
                     write_failed = True
 
         reply_text = result.get("reply", "✅ 已處理完成！")
         if write_failed:
-            reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常，請檢查 GAS 網址）"
+            reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
 
-        if reply_webhook_url:
-            for i in range(0, len(reply_text), 1900):
-                requests.post(reply_webhook_url, json={"content": reply_text[i:i+1900]})
+        # 顯示用戶剛輸入的內容並附上結果
+        header = f"> {user_text}\n" if user_text else ""
+        full_msg = header + reply_text
+
+        requests.post(followup_url, json={"content": full_msg[:1950]})
 
     except Exception as e:
-        err_msg = f"⚠️ 處理時發生小狀況：{str(e)}"
-        if reply_webhook_url:
-            requests.post(reply_webhook_url, json={"content": err_msg})
+        requests.post(followup_url, json={"content": f"⚠️ 處理時發生小狀況：{str(e)}"})
 
 @app.route('/')
 def home():
-    return "Personal Butler API is 100% Online!"
+    return "Personal Butler Discord Direct Slash API is Online!"
 
-@app.route('/webhook', methods=['POST'])
-def handle_discord_message():
-    data = request.json or {}
-    threading.Thread(target=process_in_background, args=(data,), daemon=True).start()
-    return jsonify({"status": "accepted"}), 200
+@app.route('/interactions', methods=['POST'])
+def interactions():
+    signature = request.headers.get("X-Signature-Ed25519")
+    timestamp = request.headers.get("X-Signature-Timestamp")
+    body = request.data.decode("utf-8")
+
+    if not signature or not timestamp or not DISCORD_PUBLIC_KEY:
+        return "Invalid request", 401
+
+    try:
+        verify_key = VerifyKey(bytes.fromhex(DISCORD_PUBLIC_KEY))
+        verify_key.verify(f"{timestamp}{body}".encode(), bytes.fromhex(signature))
+    except BadSignatureError:
+        return "Invalid signature", 401
+
+    data = request.json
+    # Type 1: Discord 官方 PING 驗證
+    if data.get("type") == 1:
+        return jsonify({"type": 1})
+
+    # Type 2: Slash Command (/log) -> 先回 Type 5 (思考中)，背景 1 秒完成回覆
+    if data.get("type") == 2:
+        threading.Thread(target=handle_slash_command_bg, args=(data,), daemon=True).start()
+        return jsonify({"type": 5})
+
+    return jsonify({"type": 1})
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
