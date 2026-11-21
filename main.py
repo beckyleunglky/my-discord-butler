@@ -1,7 +1,6 @@
 import os
 import json
 import io
-import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -102,10 +101,16 @@ def call_groq_ai(user_prompt, valid_image_urls):
     base_url = "https://" + host + "/openai/v1"
 
     models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
+    if models_res.status_code != 200:
+        raise Exception(f"讀取 Groq 模型清單失敗 ({models_res.status_code}): {models_res.text}")
+
     avail_ids = [
         m["id"] for m in models_res.json().get("data", [])
-        if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"]
+        if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"] and "safeguard" not in m["id"]
     ]
+
+    if not avail_ids:
+        raise Exception("Groq 帳號暫無可用文字模型")
 
     if valid_image_urls:
         vision_models = [m for m in avail_ids if "vision" in m or "scout" in m or "maverick" in m or "vl" in m]
