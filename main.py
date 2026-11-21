@@ -106,7 +106,7 @@ def call_groq_ai(user_prompt, valid_image_urls):
         if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"] and "safeguard" not in m["id"]
     ]
 
-      if valid_image_urls:
+     if valid_image_urls:
      model_name = "meta-llama/llama-4-scout-17b-16e-instruct"
      user_content = [{"type": "text", "text": user_prompt}]
      for url in valid_image_urls:
