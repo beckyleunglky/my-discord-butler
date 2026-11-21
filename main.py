@@ -9,7 +9,6 @@ from flask import Flask, request, jsonify
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
 
-# ================= 1. 讀取環境變數 =================
 DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
@@ -32,14 +31,14 @@ SYSTEM_PROMPT = """
       ]
     }
   ],
-  "reply": "極簡確認結果（例如：✅ 已記錄：無糖豆漿 1杯（蛋白質 7g / 鐵質 1.2mg / 80kcal）。今日累計蛋白質 7g，距目標 100g 仲差 93g。）"
+  "reply": "極簡確認結果（例如：✅ 已記錄：無糖豆漿 300ml（蛋白質 10g / 鐵質 1.8mg / 120kcal）。今日累計蛋白質 10g，距目標 100g 仲差 90g。）"
 }
 
 ### 【4 個分頁與嚴格欄位規則】
 1. **分頁 `intake`（7 欄）：** `日期` | `時間` | `進食物` | `份量` | `蛋白質` | `鐵質` | `熱量`
    - 收到任何食物、飲品或 Supplement，必須寫入此表！多項則拆成多行。
    - `日期` `YYYY-MM-DD`，`時間` `HH:MM`（用系統提供嘅香港時間）。
-   - 估算填入：`蛋白質`（如 `7g`）、`鐵質`（如 `1.2mg`）、`熱量`（如 `80kcal`）。
+   - 估算填入：`蛋白質`（如 `10g`）、`鐵質`（如 `1.8mg`）、`熱量`（如 `120kcal`）。
    - `reply` 只報已記錄項目、營養數值、今日累計蛋白質及距離目標（最新體重×1.6g，無則100g）尚差克數。
 
 2. **分頁 `medical record`（4 欄）：** `日期` | `類別` | `項目` | `數值`
@@ -136,7 +135,7 @@ def call_groq_ai(user_prompt, valid_image_urls):
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
     token = interaction_data.get("token")
-    followup_url = f"https://discord.com{app_id}/{token}"
+    followup_url = "https://" + "/".join(["discord.com", "api", "v10", "webhooks", str(app_id), str(token)])
 
     data = interaction_data.get("data", {})
     options = data.get("options", [])
@@ -187,7 +186,6 @@ def handle_slash_command_bg(interaction_data):
         if write_failed:
             reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
 
-        # 顯示用戶剛輸入的內容並附上結果
         header = f"> {user_text}\n" if user_text else ""
         full_msg = header + reply_text
 
@@ -196,27 +194,9 @@ def handle_slash_command_bg(interaction_data):
     except Exception as e:
         requests.post(followup_url, json={"content": f"⚠️ 處理時發生小狀況：{str(e)}"})
 
-@app.route('/setup')
-def setup_commands():
-    app_id = os.environ.get("DISCORD_APP_ID")
-    bot_token = os.environ.get("DISCORD_TOKEN")
-    if not app_id or not bot_token:
-        return "Missing DISCORD_APP_ID or DISCORD_TOKEN in Render Environment", 400
-    url = "https://" + "/".join(["discord.com", "api", "v10", "applications", app_id, "commands"])
-    headers = {"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}
-    command_data = {
-        "name": "log",
-        "description": "記錄飲食、體重驗血、開支庫存或護膚美容",
-        "integration_types": list(range(2)),
-        "contexts": list(range(3)),
-        "options": [
-            {"name": "text", "description": "輸入文字紀錄或問題（例如：300ml無糖豆漿）", "type": 3, "required": False},
-            {"name": "image", "description": "上傳相片（食物、輕牛截圖、驗血報告、皮膚或收據）", "type": 11, "required": False}
-        ]
-    }
-    res = requests.post(url, headers=headers, json=command_data)
-    return jsonify({"status": res.status_code, "discord_response": res.json()})
-
+@app.route('/')
+def home():
+    return "Personal Butler Discord Direct Slash API is Online!", 200
 
 @app.route('/interactions', methods=['POST'])
 def interactions():
@@ -234,11 +214,9 @@ def interactions():
         return "Invalid signature", 401
 
     data = request.json
-    # Type 1: Discord 官方 PING 驗證
     if data.get("type") == 1:
         return jsonify({"type": 1})
 
-    # Type 2: Slash Command (/log) -> 先回 Type 5 (思考中)，背景 1 秒完成回覆
     if data.get("type") == 2:
         threading.Thread(target=handle_slash_command_bg, args=(data,), daemon=True).start()
         return jsonify({"type": 5})
