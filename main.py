@@ -89,6 +89,7 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
+
 def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
@@ -110,7 +111,6 @@ def call_groq_ai(user_prompt, valid_image_urls):
         user_content = [{"type": "text", "text": user_prompt}]
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
-        # 自動輪詢帳號內所有可用模型，直到搵到支援視覺睇圖嘅最新模型
         last_err = ""
         for candidate in avail_ids:
             payload = {
@@ -124,12 +124,13 @@ def call_groq_ai(user_prompt, valid_image_urls):
             }
             res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
             if res.status_code == 200:
-                return res.json()["choices"]["message"]["content"]
+                first_choice = next(iter(res.json()["choices"]))
+                return first_choice["message"]["content"]
             last_err = res.text
-        raise Exception(f"目前 Groq 免費帳號暫無可用視覺模型（僅支援純文字），建議改用文字或搭配 Gemini 視覺備援。詳情: {last_err}")
+        raise Exception(f"目前 Groq 免費帳號暫無可用視覺模型（僅支援純文字）。詳情: {last_err}")
     else:
         smart_models = [m for m in avail_ids if "70b" in m or "120b" in m or "qwen" in m or "maverick" in m]
-        model_name = smart_models if smart_models else avail_ids
+        model_name = next(iter(smart_models)) if smart_models else next(iter(avail_ids))
         payload = {
             "model": model_name,
             "messages": [
@@ -142,7 +143,9 @@ def call_groq_ai(user_prompt, valid_image_urls):
         res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
         if res.status_code != 200:
             raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
-        return res.json()["choices"]["message"]["content"]
+        first_choice = next(iter(res.json()["choices"]))
+        return first_choice["message"]["content"]
+
 
 
 def handle_slash_command_bg(interaction_data):
