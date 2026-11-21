@@ -94,7 +94,7 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
-def call_groq_ai(user_prompt, valid_image_urls):
+    def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
 
@@ -102,14 +102,22 @@ def call_groq_ai(user_prompt, valid_image_urls):
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json"
     }
+    host = ".".join(["api", "groq", "com"])
+    base_url = "https://" + host + "/openai/v1"
+
+    # 自動查詢帳號目前可用嘅最新模型列表，永遠唔會過期
+    models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
+    avail_ids = [m["id"] for m in models_res.json().get("data", []) if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"]]
 
     if valid_image_urls:
-        model_name = "meta-llama/llama-4-scout-17b-16e-instruct"
+        vision_models = [m for m in avail_ids if "vision" in m or "scout" in m or "maverick" in m or "vl" in m]
+        model_name = vision_models if vision_models else avail_ids
         user_content = [{"type": "text", "text": user_prompt}]
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
     else:
-        model_name = "llama-3.3-70b-versatile"
+        chat_models = [m for m in avail_ids if "70b" in m or "llama-4" in m or "qwen" in m or "gpt-oss" in m]
+        model_name = chat_models if chat_models else avail_ids
         user_content = user_prompt
 
     payload = {
@@ -122,13 +130,13 @@ def call_groq_ai(user_prompt, valid_image_urls):
         "temperature": 0.2
     }
 
-    host = ".".join(["api", "groq", "com"])
-    groq_url = "https://" + host + "/openai/v1/chat/completions"
-    res = requests.post(groq_url, headers=headers, json=payload, timeout=30)
-
+    res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
     if res.status_code != 200:
         raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
-    return res.json()["choices"][0]["message"]["content"]
+    return res.json()["choices"]["message"]["content"]
+
+
+
 
 def call_gemini_ai(user_prompt, valid_image_urls):
     if not gemini_client:
