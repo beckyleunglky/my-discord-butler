@@ -181,7 +181,8 @@ def process_in_background(data):
             raw_reply_json = call_groq_ai(user_prompt, valid_image_urls)
         except Exception as groq_err:
             print(f"Groq 切換備援中: {groq_err}")
-            raw_reply_json = call_gemini_ai(user_prompt, valid_image_urls)
+            raise Exception(f"Groq情況: {groq_err}")
+
 
         result = json.loads(raw_reply_json)
 
