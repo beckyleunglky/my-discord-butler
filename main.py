@@ -122,8 +122,10 @@ def call_groq_ai(user_prompt, valid_image_urls):
         "temperature": 0.2
     }
 
-    groq_url = "https://api." + "://groq.com"
+    host = ".".join(["api", "groq", "com"])
+    groq_url = "https://" + host + "/openai/v1/chat/completions"
     res = requests.post(groq_url, headers=headers, json=payload, timeout=30)
+
     if res.status_code != 200:
         raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
     return res.json()["choices"][0]["message"]["content"]
