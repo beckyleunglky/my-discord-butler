@@ -122,10 +122,10 @@ def call_groq_ai(user_prompt, valid_image_urls):
             user_content.append({"type": "image_url", "image_url": {"url": url}})
         candidates = avail_ids
     else:
-        # 優先將非思考型大模型排在最前，思考型放後備，確保速度快且不爆 token
-        non_thinking = [m for m in avail_ids if "qwen" not in m and ("70b" in m or "120b" in m or "maverick" in m or "scout" in m or "gpt-oss" in m)]
-        others = [m for m in avail_ids if m not in non_thinking]
-        candidates = non_thinking + others
+        # 優先選用高速直接輸出模型（避開長篇思考浪費 token 的模型）
+        fast_direct = [m for m in avail_ids if "70b" in m or "maverick" in m or "scout" in m or "8b" in m]
+        others = [m for m in avail_ids if m not in fast_direct]
+        candidates = fast_direct + others
         user_content = user_prompt
 
     last_err = ""
@@ -137,15 +137,22 @@ def call_groq_ai(user_prompt, valid_image_urls):
                 {"role": "user", "content": user_content}
             ],
             "temperature": 0.1,
-            "max_tokens": 800
+            "max_tokens": 2048
         }
         res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
         if res.status_code == 200:
             first_choice = next(iter(res.json()["choices"]))
-            return first_choice["message"]["content"]
+            raw_text = first_choice["message"]["content"]
+            try:
+                return extract_json_safely(raw_text)
+            except Exception as parse_err:
+                last_err = f"{model_name} 格式異常: {raw_text[:100]}"
+                continue
         last_err = f"({res.status_code}) {res.text}"
 
     raise Exception(f"Groq 模型暫時繁忙: {last_err}")
+
+
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -186,8 +193,7 @@ def handle_slash_command_bg(interaction_data):
 【用戶最新訊息】
 {user_text}
 """
-        raw_reply_text = call_groq_ai(user_prompt, valid_image_urls)
-        result = extract_json_safely(raw_reply_text)
+        result = call_groq_ai(user_prompt, valid_image_urls)
 
         write_failed = False
         for write_job in result.get("writes", []):
