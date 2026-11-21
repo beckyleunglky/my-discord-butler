@@ -1,7 +1,6 @@
-discord.py
-google-genai
 requests
 pytz
 flask
 Pillow
-audioop-lts
+PyNaCl
+gunicorn
