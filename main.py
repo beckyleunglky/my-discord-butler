@@ -1,6 +1,7 @@
 import os
 import json
 import io
+import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -13,10 +14,11 @@ from google.genai import types
 
 # ================= 1. 讀取環境變數 =================
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 
 app = Flask(__name__)
-client = genai.Client(api_key=GEMINI_API_KEY)
+gemini_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 SYSTEM_PROMPT = """
 你係我嘅全能「私人生活總管（Personal_Butler）」，負責幫我管理飲食營養、身體醫療數據、日常開支庫存，以及每日護膚與美容儀紀錄。請一律用親切、醒目、簡潔嘅繁體中文（香港用語）回覆。
@@ -92,11 +94,67 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
+def call_groq_ai(user_prompt, valid_image_urls):
+    if not GROQ_API_KEY:
+        raise Exception("未設定 GROQ_API_KEY")
+
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json"
+    }
+
+    if valid_image_urls:
+        model_name = "meta-llama/llama-4-scout-17b-16e-instruct"
+        user_content = [{"type": "text", "text": user_prompt}]
+        for url in valid_image_urls:
+            user_content.append({"type": "image_url", "image_url": {"url": url}})
+    else:
+        model_name = "llama-3.3-70b-versatile"
+        user_content = user_prompt
+
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_content}
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.2
+    }
+
+    res = requests.post("https://groq.com", headers=headers, json=payload, timeout=30)
+    if res.status_code != 200:
+        raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
+    return res.json()["choices"][0]["message"]["content"]
+
+def call_gemini_ai(user_prompt, valid_image_urls):
+    if not gemini_client:
+        raise Exception("未設定 GEMINI_API_KEY")
+
+    contents = [user_prompt]
+    for img_url in valid_image_urls:
+        img_res = requests.get(img_url, timeout=10)
+        if img_res.status_code == 200:
+            contents.append(Image.open(io.BytesIO(img_res.content)))
+
+    response = gemini_client.models.generate_content(
+        model='gemini-3.8-flash',
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            temperature=0.2
+        )
+    )
+    return response.text
+
 def process_in_background(data):
     user_text = data.get("content", "")
     channel_name = data.get("channel", "general")
     image_urls = data.get("images", [])
     reply_webhook_url = data.get("reply_webhook", "")
+
+    valid_image_urls = [u for u in image_urls if u and str(u).startswith("http")]
 
     hk_tz = pytz.timezone('Asia/Hong_Kong')
     now_hk = datetime.now(hk_tz)
@@ -118,47 +176,14 @@ def process_in_background(data):
 【用戶最新訊息】
 {user_text}
 """
-        contents = [user_prompt]
+        raw_reply_json = None
+        try:
+            raw_reply_json = call_groq_ai(user_prompt, valid_image_urls)
+        except Exception as groq_err:
+            print(f"Groq 切換備援中: {groq_err}")
+            raw_reply_json = call_gemini_ai(user_prompt, valid_image_urls)
 
-        for img_url in image_urls:
-            if img_url:
-                img_res = requests.get(img_url, timeout=10)
-                if img_res.status_code == 200:
-                    img = Image.open(io.BytesIO(img_res.content))
-                    contents.append(img)
-
-     import time
-     models_to_try = [
-         'gemini-3.8-flash',
-         'gemini-3.8-flash-lite',
-         'gemini-3.8-pro',
-         'gemini-2.5-pro',
-         'gemini-3.8-flash'
-     ]
-
-        response = None
-        last_error = None
-        for m_name in models_to_try:
-            try:
-                response = client.models.generate_content(
-                    model=m_name,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        response_mime_type="application/json",
-                        temperature=0.2
-                    )
-                )
-                break
-            except Exception as model_err:
-                last_error = model_err
-                time.sleep(3)
-                continue
-
-        if response is None:
-            raise last_error
-
-        result = json.loads(response.text)
+        result = json.loads(raw_reply_json)
 
         for write_job in result.get("writes", []):
             target_sheet = write_job.get("sheet")
@@ -179,12 +204,11 @@ def process_in_background(data):
 
 @app.route('/')
 def home():
-    return "Personal Butler API Brain is 100% Online!"
+    return "Personal Butler Dual-Engine API is 100% Online!"
 
 @app.route('/webhook', methods=['POST'])
 def handle_discord_message():
     data = request.json or {}
-    # 立即於背景啟動處理，0.1 秒內回覆 Make.com 200 OK，100% 永不超時
     threading.Thread(target=process_in_background, args=(data,), daemon=True).start()
     return jsonify({"status": "accepted"}), 200
 
