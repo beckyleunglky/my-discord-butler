@@ -89,7 +89,6 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
-
 def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
@@ -145,8 +144,6 @@ def call_groq_ai(user_prompt, valid_image_urls):
             raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
         first_choice = next(iter(res.json()["choices"]))
         return first_choice["message"]["content"]
-
-
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -214,6 +211,41 @@ def handle_slash_command_bg(interaction_data):
 def home():
     return "Personal Butler Discord Direct Slash API is Online!", 200
 
+@app.route('/setup')
+def setup_commands():
+    app_id = os.environ.get("DISCORD_APP_ID")
+    bot_token = os.environ.get("DISCORD_TOKEN")
+    if not app_id or not bot_token:
+        return "Missing DISCORD_APP_ID or DISCORD_TOKEN", 400
+
+    url = "https://" + "/".join(["discord.com", "api", "v10", "applications", app_id, "commands"])
+    headers = {"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}
+
+    # 用 PUT 批量覆蓋，自動清除所有舊指令（/cancel_oauth, /clear, /log），只保留 /t 同 /p
+    commands_list = [
+        {
+            "name": "t",
+            "description": "輸入文字記錄或查詢（無需再揀欄位）",
+            "integration_types": list(range(2)),
+            "contexts": list(range(3)),
+            "options": [
+                {"name": "text", "description": "直接打字", "type": 3, "required": True}
+            ]
+        },
+        {
+            "name": "p",
+            "description": "上傳相片記錄（無需再揀欄位）",
+            "integration_types": list(range(2)),
+            "contexts": list(range(3)),
+            "options": [
+                {"name": "image", "description": "直接揀相", "type": 11, "required": True},
+                {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
+            ]
+        }
+    ]
+    res = requests.put(url, headers=headers, json=commands_list)
+    return jsonify({"status": res.status_code, "discord_response": res.json()})
+
 @app.route('/interactions', methods=['POST'])
 def interactions():
     signature = request.headers.get("X-Signature-Ed25519")
@@ -242,3 +274,4 @@ def interactions():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     app.run(host='0.0.0.0', port=port)
+
