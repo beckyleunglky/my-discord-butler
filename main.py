@@ -202,7 +202,7 @@ def setup_commands():
     bot_token = os.environ.get("DISCORD_TOKEN")
     if not app_id or not bot_token:
         return "Missing DISCORD_APP_ID or DISCORD_TOKEN in Render Environment", 400
-    url = f"https://discord.com{app_id}/commands"
+    url = "https://" + "/".join(["discord.com", "api", "v10", "applications", app_id, "commands"])
     headers = {"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}
     command_data = {
         "name": "log",
