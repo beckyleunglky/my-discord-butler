@@ -9,16 +9,12 @@ import pytz
 import requests
 from PIL import Image
 from flask import Flask, request, jsonify
-from google import genai
-from google.genai import types
 
 # ================= 1. 讀取環境變數 =================
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 
 app = Flask(__name__)
-gemini_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 SYSTEM_PROMPT = """
 你係我嘅全能「私人生活總管（Personal_Butler）」，負責幫我管理飲食營養、身體醫療數據、日常開支庫存，以及每日護膚與美容儀紀錄。請一律用親切、醒目、簡潔嘅繁體中文（香港用語）回覆。
@@ -94,7 +90,7 @@ def write_to_sheet(sheet_name, rows):
         print(f"寫入 {sheet_name} 失敗: {e}")
         return False
 
-    def call_groq_ai(user_prompt, valid_image_urls):
+def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
 
@@ -105,19 +101,21 @@ def write_to_sheet(sheet_name, rows):
     host = ".".join(["api", "groq", "com"])
     base_url = "https://" + host + "/openai/v1"
 
-    # 自動查詢帳號目前可用嘅最新模型列表，永遠唔會過期
     models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
-    avail_ids = [m["id"] for m in models_res.json().get("data", []) if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"]]
+    avail_ids = [
+        m["id"] for m in models_res.json().get("data", [])
+        if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"]
+    ]
 
     if valid_image_urls:
         vision_models = [m for m in avail_ids if "vision" in m or "scout" in m or "maverick" in m or "vl" in m]
-        model_name = vision_models if vision_models else avail_ids
+        model_name = vision_models[0] if vision_models else avail_ids[0]
         user_content = [{"type": "text", "text": user_prompt}]
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
     else:
         chat_models = [m for m in avail_ids if "70b" in m or "llama-4" in m or "qwen" in m or "gpt-oss" in m]
-        model_name = chat_models if chat_models else avail_ids
+        model_name = chat_models[0] if chat_models else avail_ids[0]
         user_content = user_prompt
 
     payload = {
@@ -133,31 +131,7 @@ def write_to_sheet(sheet_name, rows):
     res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
     if res.status_code != 200:
         raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
-    return res.json()["choices"]["message"]["content"]
-
-
-
-
-def call_gemini_ai(user_prompt, valid_image_urls):
-    if not gemini_client:
-        raise Exception("未設定 GEMINI_API_KEY")
-
-    contents = [user_prompt]
-    for img_url in valid_image_urls:
-        img_res = requests.get(img_url, timeout=10)
-        if img_res.status_code == 200:
-            contents.append(Image.open(io.BytesIO(img_res.content)))
-
-    response = gemini_client.models.generate_content(
-        model='gemini-3.8-flash',
-        contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            temperature=0.2
-        )
-    )
-    return response.text
+    return res.json()["choices"][0]["message"]["content"]
 
 def process_in_background(data):
     user_text = data.get("content", "")
@@ -187,14 +161,7 @@ def process_in_background(data):
 【用戶最新訊息】
 {user_text}
 """
-        raw_reply_json = None
-        try:
-            raw_reply_json = call_groq_ai(user_prompt, valid_image_urls)
-        except Exception as groq_err:
-            print(f"Groq 切換備援中: {groq_err}")
-            raise Exception(f"Groq情況: {groq_err}")
-
-
+        raw_reply_json = call_groq_ai(user_prompt, valid_image_urls)
         result = json.loads(raw_reply_json)
 
         for write_job in result.get("writes", []):
@@ -216,7 +183,7 @@ def process_in_background(data):
 
 @app.route('/')
 def home():
-    return "Personal Butler Dual-Engine API is 100% Online!"
+    return "Personal Butler API is 100% Online!"
 
 @app.route('/webhook', methods=['POST'])
 def handle_discord_message():
