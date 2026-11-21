@@ -107,31 +107,43 @@ def call_groq_ai(user_prompt, valid_image_urls):
     ]
 
     if valid_image_urls:
-        model_name = "meta-llama/llama-4-scout-17b-16e-instruct"
         user_content = [{"type": "text", "text": user_prompt}]
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
-
-
+        # 自動輪詢帳號內所有可用模型，直到搵到支援視覺睇圖嘅最新模型
+        last_err = ""
+        for candidate in avail_ids:
+            payload = {
+                "model": candidate,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_content}
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1
+            }
+            res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
+            if res.status_code == 200:
+                return res.json()["choices"]["message"]["content"]
+            last_err = res.text
+        raise Exception(f"目前 Groq 免費帳號暫無可用視覺模型（僅支援純文字），建議改用文字或搭配 Gemini 視覺備援。詳情: {last_err}")
     else:
         smart_models = [m for m in avail_ids if "70b" in m or "120b" in m or "qwen" in m or "maverick" in m]
-        model_name = smart_models[0] if smart_models else avail_ids[0]
-        user_content = user_prompt
+        model_name = smart_models if smart_models else avail_ids
+        payload = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt}
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": 0.1
+        }
+        res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
+        if res.status_code != 200:
+            raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
+        return res.json()["choices"]["message"]["content"]
 
-    payload = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_content}
-        ],
-        "response_format": {"type": "json_object"},
-        "temperature": 0.1
-    }
-
-    res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
-    if res.status_code != 200:
-        raise Exception(f"Groq API 錯誤 ({res.status_code}): {res.text}")
-    return res.json()["choices"][0]["message"]["content"]
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
