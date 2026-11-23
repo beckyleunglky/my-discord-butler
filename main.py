@@ -44,6 +44,7 @@ SYSTEM_PROMPT = """
 
 2. **分頁 medical record（4 欄）：** 日期 | 類別 | 項目 | 數值
    - 收到輕牛截圖、驗血報告或體重數據，每個指標拆一行。
+   - 嚴格去重規則：若同一張圖（如長截圖）或同一日歷史紀錄中已經出現過相同「日期 + 類別 + 項目」，必須自動合併去重，每個項目在同一日只准輸出一次，絕不可重複寫入！
    - 日期 YYYY-MM-DD；類別 填 磅重 或 驗血；項目 填指標名；數值 填純數值連單位（如 68.5 kg）。
    - reply 只報核心數據、與上次對比變化及 1 句簡短建議。
 
@@ -70,7 +71,7 @@ def fetch_single_sheet(sheet_name):
         if res.status_code == 200:
             values = res.json().get("values", [])
             if len(values) > 31:
-                values = [values] + values[-30:]
+                values = [values[0]] + values[-30:]
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -82,9 +83,28 @@ def read_all_sheets_fast():
         results = executor.map(fetch_single_sheet, sheets)
     return dict(results)
 
-def write_to_sheet(sheet_name, rows):
+def write_to_sheet(sheet_name, rows, existing_values=None):
     try:
-        payload = {"action": "append", "sheet": sheet_name, "rows": rows}
+        clean_rows = []
+        seen_keys = set()
+
+        if sheet_name == "medical record" and existing_values:
+            for r in existing_values[1:]:
+                if len(r) >= 3:
+                    seen_keys.add(f"{str(r[0]).strip()}_{str(r[1]).strip()}_{str(r[2]).strip()}")
+
+        for row in rows:
+            if sheet_name == "medical record" and len(row) >= 3:
+                key = f"{str(row[0]).strip()}_{str(row[1]).strip()}_{str(row[2]).strip()}"
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+            clean_rows.append(row)
+
+        if not clean_rows:
+            return True
+
+        payload = {"action": "append", "sheet": sheet_name, "rows": clean_rows}
         res = requests.post(GAS_WEBAPP_URL, json=payload, timeout=15)
         return res.status_code == 200
     except Exception as e:
@@ -197,14 +217,16 @@ def handle_slash_command_bg(interaction_data):
             target_sheet = write_job.get("sheet")
             rows_to_add = write_job.get("rows", [])
             if target_sheet and rows_to_add:
-                if not write_to_sheet(target_sheet, rows_to_add):
+                if not write_to_sheet(target_sheet, rows_to_add, history_data.get(target_sheet, [])):
                     write_failed = True
 
         reply_text = result.get("reply", "✅ 已處理完成！")
         if write_failed:
-            reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
+            reply_text += "
+⚠️（Google Sheets 寫入時發生連線異常）"
 
-        header = f"> {user_text}\n" if user_text else ""
+        header = f"> {user_text}
+" if user_text else ""
         full_msg = header + reply_text
 
         requests.post(followup_url, json={"content": full_msg[:1950]})
