@@ -1,7 +1,6 @@
 import os
 import re
 import json
-import base64
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -72,8 +71,8 @@ def fetch_single_sheet(sheet_name):
         res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=8)
         if res.status_code == 200:
             values = res.json().get("values", [])
-            if len(values) > 31:
-                values = [values[0]] + values[-30:]
+            if len(values) > 51:
+                values = [values[0]] + values[-50:]
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -85,6 +84,12 @@ def read_all_sheets_fast():
         results = executor.map(fetch_single_sheet, sheets)
     return dict(results)
 
+def make_dedup_key(row):
+    d = str(row[0]).strip().lower()
+    c = str(row[1]).strip().lower()
+    item = re.sub(r"\s+", "", str(row[2]).strip().lower())
+    return f"{d}|{c}|{item}"
+
 def write_to_sheet(sheet_name, rows, existing_values=None):
     try:
         clean_rows = []
@@ -93,11 +98,11 @@ def write_to_sheet(sheet_name, rows, existing_values=None):
         if sheet_name == "medical record" and existing_values:
             for r in existing_values[1:]:
                 if len(r) >= 3:
-                    seen_keys.add(f"{str(r[0]).strip()}_{str(r[1]).strip()}_{str(r[2]).strip()}")
+                    seen_keys.add(make_dedup_key(r))
 
         for row in rows:
             if sheet_name == "medical record" and len(row) >= 3:
-                key = f"{str(row[0]).strip()}_{str(row[1]).strip()}_{str(row[2]).strip()}"
+                key = make_dedup_key(row)
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)
@@ -123,26 +128,23 @@ def extract_json_safely(raw_text):
 
 def call_gemini_fallback(user_prompt, valid_image_urls):
     if not GEMINI_API_KEY:
-        raise Exception("未設定後備 GEMINI_API_KEY")
-
+        raise Exception("未設定 GEMINI_API_KEY")
+    import base64
     parts = [{"text": SYSTEM_PROMPT + "\n\n" + user_prompt}]
-    for img_url in valid_image_urls:
-        img_res = requests.get(img_url, timeout=15)
+    for url in valid_image_urls:
+        img_res = requests.get(url, timeout=10)
         if img_res.status_code == 200:
-            mime_type = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
-            b64_data = base64.b64encode(img_res.content).decode("utf-8")
-            parts.append({"inline_data": {"mime_type": mime_type, "data": b64_data}})
-
+            mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
+            b64 = base64.b64encode(img_res.content).decode("utf-8")
+            parts.append({"inline_data": {"mime_type": mime, "data": b64}})
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    payload = {"contents": [{"parts": parts}]}
-    res = requests.post(url, json=payload, timeout=30)
-    if res.status_code == 200:
-        data = res.json()
-        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
-        return extract_json_safely(raw_text)
-    raise Exception(f"Gemini 備援錯誤 ({res.status_code}): {res.text}")
+    res = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=30)
+    if res.status_code != 200:
+        raise Exception(f"Gemini 錯誤 ({res.status_code}): {res.text}")
+    text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
+    return extract_json_safely(text)
 
-def call_ai_smart(user_prompt, valid_image_urls):
+def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
 
@@ -154,10 +156,10 @@ def call_ai_smart(user_prompt, valid_image_urls):
     base_url = "https://" + host + "/openai/v1"
 
     models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
-    banned_words = ["whisper", "guard", "tts", "safeguard", "orpheus", "compound", "embed"]
+    skip_words = ["whisper", "guard", "tts", "safeguard", "orpheus", "compound"]
     avail_ids = [
         m["id"] for m in models_res.json().get("data", [])
-        if not any(b in m["id"].lower() for b in banned_words)
+        if not any(w in m["id"].lower() for w in skip_words)
     ]
 
     if valid_image_urls:
@@ -165,7 +167,8 @@ def call_ai_smart(user_prompt, valid_image_urls):
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
         vision_first = [m for m in avail_ids if any(k in m.lower() for k in ["scout", "maverick", "vision", "vl", "llama-4"])]
-        candidates = vision_first if vision_first else avail_ids
+        others = [m for m in avail_ids if m not in vision_first]
+        candidates = vision_first + others
     else:
         fast_direct = [m for m in avail_ids if any(k in m.lower() for k in ["70b", "maverick", "scout", "8b"])]
         others = [m for m in avail_ids if m not in fast_direct]
@@ -192,13 +195,12 @@ def call_ai_smart(user_prompt, valid_image_urls):
             except Exception:
                 last_err = f"{model_name} 格式異常"
                 continue
-        last_err = f"[{model_name}] ({res.status_code}) {res.text[:180]}"
+        last_err = f"({res.status_code}) {res.text}"
 
-    # 若 Groq 暫時額滿或失敗，自動嘗試 Gemini 備援
     if GEMINI_API_KEY:
         return call_gemini_fallback(user_prompt, valid_image_urls)
 
-    raise Exception(f"AI 處理超載，請等 30 秒再試。詳情: {last_err}")
+    raise Exception(f"Groq 模型暫時繁忙: {last_err}")
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -239,7 +241,7 @@ def handle_slash_command_bg(interaction_data):
 【用戶最新訊息】
 {user_text}
 """
-        result = call_ai_smart(user_prompt, valid_image_urls)
+        result = call_groq_ai(user_prompt, valid_image_urls)
 
         write_failed = False
         for write_job in result.get("writes", []):
