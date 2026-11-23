@@ -222,11 +222,9 @@ def handle_slash_command_bg(interaction_data):
 
         reply_text = result.get("reply", "✅ 已處理完成！")
         if write_failed:
-            reply_text += "
-⚠️（Google Sheets 寫入時發生連線異常）"
+            reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
 
-        header = f"> {user_text}
-" if user_text else ""
+        header = f"> {user_text}\n" if user_text else ""
         full_msg = header + reply_text
 
         requests.post(followup_url, json={"content": full_msg[:1950]})
@@ -252,8 +250,8 @@ def setup_commands():
         {
             "name": "t",
             "description": "輸入文字記錄或查詢（無需再揀欄位）",
-            "integration_types": list(range(2)),
-            "contexts": list(range(3)),
+            "integration_types": [0, 1],
+            "contexts": [0, 1, 2],
             "options": [
                 {"name": "text", "description": "直接打字", "type": 3, "required": True}
             ]
@@ -261,8 +259,8 @@ def setup_commands():
         {
             "name": "p",
             "description": "上傳相片記錄（無需再揀欄位）",
-            "integration_types": list(range(2)),
-            "contexts": list(range(3)),
+            "integration_types": [0, 1],
+            "contexts": [0, 1, 2],
             "options": [
                 {"name": "image", "description": "直接揀相", "type": 11, "required": True},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
