@@ -6,7 +6,7 @@ import base64
 import threading
 from itertools import islice
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 import pytz
 import requests
 from flask import Flask, request, jsonify
@@ -34,19 +34,25 @@ def to_trad_text(text):
         res = res.replace(simp, trad)
     return res.replace("岁", "歲")
 
-def normalize_date_str(raw_val):
-    s = str(raw_val).strip()
-    m = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", s)
+def nth(iterable, index, default=""):
+    return next(islice(iterable, index, index + 1), default)
+
+def normalize_date_str(val):
+    s = str(val).strip()
+    if not s:
+        return ""
+    m_iso = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})T", s)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        dt_utc = datetime(y, mo, d, tzinfo=pytz.utc)
+        if "T" in s and ("16:00" in s or "17:00" in s or "18:00" in s or "19:00" in s or "20:00" in s or "21:00" in s or "22:00" in s or "23:00" in s):
+            dt_hk = dt_utc + timedelta(hours=8)
+            return dt_hk.strftime("%Y-%m-%d")
+        return f"{y:04d}-{mo:02d}-{d:02d}"
+    m = re.search(r"(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})", s)
     if m:
-        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     return s
-
-def parse_num(val_str):
-    m = re.search(r"[\d.]+", str(val_str))
-    return float(m.group()) if m else 0.0
-
-def get_col(row, idx, default=""):
-    return next(islice(row, idx, idx + 1), default)
 
 SYSTEM_PROMPT = """
 你係我嘅「私人生活總管」。
@@ -54,7 +60,7 @@ SYSTEM_PROMPT = """
 極度精簡、直接了當，問乜答乜，嚴禁講任何開場白（如「你好」）或結尾廢話（如「請隨時告訴我」）。
 若用戶只是「查詢、提問或核對過往紀錄」（例如「今日欠幾多蛋白質？」、「我食過豆乳乳酪喎」），"writes" 必須為空陣列 []，只回答查詢結果！
 只有當用戶明確「新增紀錄」或「傳送食物/體重/收據/皮膚相片」時，才在 "writes" 填入新資料。
-注意：你的 reply 結尾不要自己寫「今日累計...」，因為系統後端會自動用 Python 精準計算並附上最新累計數據！
+注意：不要在 reply 自己編造今日累計數字（系統會自動附上最準確的統計行），你只需確認已記錄的項目名稱及單次估算數值即可。
 
 你必須嚴格輸出純 JSON 格式（不要加任何其他解釋文字），結構如下：
 {
@@ -66,18 +72,18 @@ SYSTEM_PROMPT = """
       ]
     }
   ],
-  "reply": "極簡確認結果（例如：✅ 已記錄：無糖豆漿 300ml（蛋白質 10g / 鐵質 1.8mg / 120kcal）。）"
+  "reply": "極簡確認結果（例如：✅ 已記錄：維他命B 2粒、豆乳乳酪 150g（蛋白質 5.4g / 鐵質 0.6mg / 135kcal）。）"
 }
 
 ### 【4 個分頁與嚴格欄位規則】
 1. **分頁 intake（7 欄）：** 日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量
-   - 收到新食物、飲品或 Supplement，必須寫入此表！多項則拆成多行。
+   - 收到新食物、飲品或 Supplement，必須寫入此表！多項則拆成多行，每一行必須有齊 7 欄，不可留空。
    - 日期 YYYY-MM-DD，時間 HH:MM（用系統提供嘅香港時間）。
-   - 估算填入：蛋白質（如 10g）、鐵質（如 1.8mg）、熱量（如 120kcal）。
+   - 估算填入：蛋白質（如 10g，無則 0g）、鐵質（如 1.8mg，無則 0mg）、熱量（如 120kcal，無則 0kcal）。
 
 2. **分頁 medical record（4 欄）：** 日期 | 類別 | 項目 | 數值
    - 收到輕牛截圖、驗血報告或體重數據，每個指標拆一行，所有指標名稱必須輸出繁體中文。
-   - 嚴格去重：若同一張圖（或一次多張圖）或同一日歷史紀錄中已出現相同「日期 + 類別 + 項目」，只准輸出一次！
+   - 嚴格去重：若同一張圖或同一日歷史紀錄中已出現相同「日期 + 類別 + 項目」，只准輸出一次！
    - 日期 YYYY-MM-DD；類別 填 磅重 或 驗血；項目 填繁體指標名；數值 填純數值連單位（如 56.3kg）。
 
 3. **分頁 accounting（8 欄）：** 日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫
@@ -101,8 +107,9 @@ def fetch_single_sheet(sheet_name, full=False):
         if res.status_code == 200:
             values = res.json().get("values", [])
             if not full and len(values) > 41:
-                header_row = next(iter(values), [])
-                values = [header_row] + list(islice(values, max(1, len(values) - 40), None))
+                header_row = nth(values, 0, [])
+                tail_rows = list(islice(values, len(values) - 40, None))
+                values = [header_row] + tail_rows
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -114,40 +121,50 @@ def read_all_sheets_fast():
         results = executor.map(lambda s: fetch_single_sheet(s, full=True), sheets)
     return dict(results)
 
+def parse_num(val_str):
+    m = re.search(r"[-+]?\d*\.?\d+", str(val_str))
+    return float(m.group()) if m else 0.0
+
 def calc_daily_nutrition_summary(history_data, current_date):
     intake_rows = history_data.get("intake", [])
     med_rows = history_data.get("medical record", [])
 
     total_p, total_fe, total_kcal = 0.0, 0.0, 0.0
     today_items = []
-    # 不跳過第0行，避免表格無Header時漏計第1行數據；靠日期正則過濾標題列
     for r in intake_rows:
-        if len(r) >= 7 and normalize_date_str(get_col(r, 0)) == current_date:
-            food_name = str(get_col(r, 2)).strip()
-            portion = str(get_col(r, 3)).strip()
-            today_items.append(f"{food_name}({portion})")
-            total_p += parse_num(get_col(r, 4))
-            total_fe += parse_num(get_col(r, 5))
-            total_kcal += parse_num(get_col(r, 6))
+        if len(r) < 5:
+            continue
+        row_date = normalize_date_str(nth(r, 0, ""))
+        if row_date == current_date:
+            food_name = str(nth(r, 2, "")).strip()
+            portion = str(nth(r, 3, "")).strip()
+            p_val = parse_num(nth(r, 4, "0"))
+            fe_val = parse_num(nth(r, 5, "0"))
+            kcal_val = parse_num(nth(r, 6, "0"))
+            today_items.append(f"{food_name}({portion}: {p_val}g蛋白, {kcal_val}kcal)")
+            total_p += p_val
+            total_fe += fe_val
+            total_kcal += kcal_val
 
     latest_weight = None
-    for r in reversed(list(med_rows)):
-        if len(r) >= 4 and to_trad_text(get_col(r, 2)) == "體重":
-            w = parse_num(get_col(r, 3))
+    for r in reversed(med_rows):
+        if len(r) >= 4 and to_trad_text(nth(r, 2, "")) == "體重":
+            w = parse_num(nth(r, 3, "0"))
             if w > 0:
                 latest_weight = w
                 break
 
     target_p = round(latest_weight * 1.6, 1) if latest_weight else 100.0
-    rem_p = round(max(0.0, target_p - total_p), 1)
+    remain_p = round(max(0.0, target_p - total_p), 1)
     return {
+        "今日日期": current_date,
         "今日已記錄食物": today_items,
         "今日已累計蛋白質_g": round(total_p, 1),
         "今日已累計鐵質_mg": round(total_fe, 1),
         "今日已累計熱量_kcal": round(total_kcal, 1),
         "最新體重_kg": latest_weight,
         "每日蛋白質目標_g": target_p,
-        "尚差蛋白質_g": rem_p
+        "尚差蛋白質_g": remain_p
     }
 
 def write_to_sheet(sheet_name, rows):
@@ -160,22 +177,23 @@ def write_to_sheet(sheet_name, rows):
                 _, latest_values = fetch_single_sheet("medical record", full=True)
                 for r in latest_values:
                     if len(r) >= 3:
-                        d_str = normalize_date_str(get_col(r, 0))
-                        c_str = to_trad_text(get_col(r, 1))
-                        i_str = to_trad_text(get_col(r, 2))
-                        seen_keys.add(f"{d_str}|{c_str}|{i_str}")
+                        d_norm = normalize_date_str(nth(r, 0, ""))
+                        c_trad = to_trad_text(nth(r, 1, ""))
+                        i_trad = to_trad_text(nth(r, 2, ""))
+                        if re.match(r"^\d{4}-\d{2}-\d{2}$", d_norm):
+                            seen_keys.add(f"{d_norm}|{c_trad}|{i_trad}")
 
             for row in rows:
                 if sheet_name == "medical record" and len(row) >= 4:
-                    d_str = normalize_date_str(get_col(row, 0))
-                    trad_cat = to_trad_text(get_col(row, 1))
-                    trad_item = to_trad_text(get_col(row, 2))
-                    trad_val = to_trad_text(get_col(row, 3))
-                    key = f"{d_str}|{trad_cat}|{trad_item}"
+                    d_norm = normalize_date_str(nth(row, 0, ""))
+                    trad_cat = to_trad_text(nth(row, 1, ""))
+                    trad_item = to_trad_text(nth(row, 2, ""))
+                    trad_val = to_trad_text(nth(row, 3, ""))
+                    key = f"{d_norm}|{trad_cat}|{trad_item}"
                     if key in seen_keys:
                         continue
                     seen_keys.add(key)
-                    clean_rows.append([d_str, trad_cat, trad_item, trad_val])
+                    clean_rows.append([d_norm, trad_cat, trad_item, trad_val])
                 else:
                     clean_rows.append(row)
 
@@ -197,55 +215,54 @@ def extract_json_safely(raw_text):
         return json.loads(cleaned[start:end+1])
     raise Exception("AI 未回傳有效 JSON 格式")
 
+def get_latest_gemini_models():
+    default_models = ["models/gemini-3.8-flash", "models/gemini-2.5-flash", "models/gemini-2.5-flash-lite"]
+    try:
+        res = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", timeout=8)
+        if res.status_code == 200:
+            avail = []
+            for m in res.json().get("models", []):
+                name = m.get("name", "")
+                methods = m.get("supportedGenerationMethods", [])
+                if "generateContent" in methods and "flash" in name and not any(old in name for old in ["1.5", "2.0", "8b", "thinking", "image"]):
+                    avail.append(name)
+            avail.sort(reverse=True)
+            if avail:
+                return avail
+    except Exception:
+        pass
+    return default_models
+
 def call_gemini_vision(user_prompt, valid_image_urls):
     if not GEMINI_API_KEY:
         raise Exception("未設定 GEMINI_API_KEY")
-
     parts = [{"text": SYSTEM_PROMPT + "\n\n" + user_prompt}]
     for url in valid_image_urls:
         img_res = requests.get(url, timeout=15)
-        mime = next(iter(img_res.headers.get("Content-Type", "image/jpeg").split(";")))
+        mime = nth(img_res.headers.get("Content-Type", "image/jpeg").split(";"), 0, "image/jpeg")
         b64 = base64.b64encode(img_res.content).decode("utf-8")
         parts.append({"inline_data": {"mime_type": mime, "data": b64}})
 
-    candidate_models = ["models/gemini-3.8-flash", "models/gemini-2.5-flash", "models/gemini-2.5-flash-lite"]
-    try:
-        list_res = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", timeout=10)
-        if list_res.status_code == 200:
-            dynamic_flash = [
-                m["name"] for m in list_res.json().get("models", [])
-                if "flash" in m.get("name", "")
-                and "generateContent" in m.get("supportedGenerationMethods", [])
-                and not any(old in m.get("name", "") for old in ["1.5", "2.0", "tts", "audio", "image"])
-            ]
-            if dynamic_flash:
-                candidate_models = dynamic_flash + [m for m in candidate_models if m not in dynamic_flash]
-    except Exception:
-        pass
-
+    models_to_try = get_latest_gemini_models()
     last_err = ""
-    for model_path in candidate_models:
+    for model_path in models_to_try:
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:generateContent?key={GEMINI_API_KEY}"
         for attempt in range(2):
-            res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=30)
+            res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=35)
             if res.status_code == 200:
-                first_cand = next(iter(res.json().get("candidates", [])), {})
-                first_part = next(iter(first_cand.get("content", {}).get("parts", [])), {})
+                first_cand = nth(res.json().get("candidates", []), 0, {})
+                first_part = nth(first_cand.get("content", {}).get("parts", []), 0, {})
                 text_out = first_part.get("text", "")
-                if text_out:
-                    return extract_json_safely(text_out)
-            last_err = f"({res.status_code}) {res.text}"
+                return extract_json_safely(text_out)
+            last_err = f"({res.status_code}) {res.text[:250]}"
             if res.status_code in (503, 429) and attempt == 0:
                 time.sleep(2)
                 continue
             break
-
     raise Exception(f"Gemini 暫時繁忙，請稍後再試: {last_err}")
 
 def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
-        if valid_image_urls and GEMINI_API_KEY:
-            return call_gemini_vision(user_prompt, valid_image_urls)
         raise Exception("未設定 GROQ_API_KEY")
 
     headers = {
@@ -284,13 +301,13 @@ def call_groq_ai(user_prompt, valid_image_urls):
         }
         res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
         if res.status_code == 200:
-            raw_text = next(iter(res.json()["choices"]))["message"]["content"]
+            raw_text = nth(res.json().get("choices", []), 0, {}).get("message", {}).get("content", "")
             try:
                 return extract_json_safely(raw_text)
             except Exception:
                 last_err = f"{model_name} 格式異常"
                 continue
-        last_err = f"({res.status_code}) {res.text}"
+        last_err = f"({res.status_code}) {res.text[:250]}"
 
     if valid_image_urls and GEMINI_API_KEY:
         return call_gemini_vision(user_prompt, valid_image_urls)
@@ -313,7 +330,7 @@ def handle_slash_command_bg(interaction_data):
         opt_name = opt.get("name", "")
         if opt_name == "text":
             user_text = str(opt.get("value", "")).strip()
-        elif opt_name.startswith("image"):
+        elif opt_name in ("image", "image2", "image3"):
             att_id = opt.get("value")
             att_info = resolved_attachments.get(att_id, {})
             if att_info.get("url"):
@@ -330,9 +347,8 @@ def handle_slash_command_bg(interaction_data):
 
         trimmed_history = {}
         for k, v in history_data.items():
-            if len(v) > 31:
-                header_row = next(iter(v), [])
-                trimmed_history[k] = [header_row] + list(islice(v, len(v) - 30, None))
+            if len(v) > 35:
+                trimmed_history[k] = [nth(v, 0, [])] + list(islice(v, len(v) - 34, None))
             else:
                 trimmed_history[k] = v
 
@@ -365,13 +381,28 @@ def handle_slash_command_bg(interaction_data):
 
         reply_text = result.get("reply", "✅ 已處理完成！")
 
-        if wrote_intake and not write_failed:
-            _, latest_intake = fetch_single_sheet("intake", full=True)
-            history_data["intake"] = latest_intake
-            updated_stats = calc_daily_nutrition_summary(history_data, current_date)
-            reply_text += f"\n📊 今日累計：蛋白質 {updated_stats['今日已累計蛋白質_g']}g / 目標 {updated_stats['每日蛋白質目標_g']}g（尚差 {updated_stats['尚差蛋白質_g']}g）｜熱量 {updated_stats['今日已累計熱量_kcal']}kcal"
-        elif any(kw in user_text for kw in ["蛋白質", "熱量", "卡路里", "食咗", "欠幾多", "差幾多", "累計"]):
-            reply_text = f"📊 今日累計：蛋白質 {daily_stats['今日已累計蛋白質_g']}g / 目標 {daily_stats['每日蛋白質目標_g']}g（尚差 {daily_stats['尚差蛋白質_g']}g）｜熱量 {daily_stats['今日已累計熱量_kcal']}kcal"
+        is_nutrition_query = any(kw in user_text for kw in ["蛋白質", "熱量", "卡路里", "鐵質", "食咗", "食過", "欠幾多", "差幾多", "累計", "累積"])
+        if wrote_intake or is_nutrition_query:
+            if wrote_intake:
+                _, latest_intake = fetch_single_sheet("intake", full=True)
+                history_data["intake"] = latest_intake
+            latest_stats = calc_daily_nutrition_summary(history_data, current_date)
+            # 若剛寫入但 GAS 緩存未即時反映，加上本次寫入的估算值
+            if wrote_intake and latest_stats["今日已累計蛋白質_g"] == daily_stats["今日已累計蛋白質_g"]:
+                for wj in result.get("writes", []):
+                    if wj.get("sheet") == "intake":
+                        for nr in wj.get("rows", []):
+                            latest_stats["今日已累計蛋白質_g"] = round(latest_stats["今日已累計蛋白質_g"] + parse_num(nth(nr, 4, "0")), 1)
+                            latest_stats["今日已累計熱量_kcal"] = round(latest_stats["今日已累計熱量_kcal"] + parse_num(nth(nr, 6, "0")), 1)
+                latest_stats["尚差蛋白質_g"] = round(max(0.0, latest_stats["每日蛋白質目標_g"] - latest_stats["今日已累計蛋白質_g"]), 1)
+
+            stats_line = (
+                f"\n📊 今日累計：蛋白質 {latest_stats['今日已累計蛋白質_g']}g / "
+                f"目標 {latest_stats['每日蛋白質目標_g']}g（尚差 {latest_stats['尚差蛋白質_g']}g）｜"
+                f"熱量 {latest_stats['今日已累計熱量_kcal']}kcal"
+            )
+            if "📊 今日累計" not in reply_text:
+                reply_text += stats_line
 
         if write_failed:
             reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
@@ -410,12 +441,12 @@ def setup_commands():
         },
         {
             "name": "p",
-            "description": "上傳相片記錄（支援一次過揀最多3張相）",
+            "description": "上傳相片記錄（支援一次選最多3張相）",
             "integration_types": list(range(2)),
             "contexts": list(range(3)),
             "options": [
-                {"name": "image", "description": "第1張相片", "type": 11, "required": True},
-                {"name": "image2", "description": "第2張相片（可選）", "type": 11, "required": False},
+                {"name": "image", "description": "第1張相片（必選）", "type": 11, "required": True},
+                {"name": "image2", "description": "第2張相片（可選，適合長截圖）", "type": 11, "required": False},
                 {"name": "image3", "description": "第3張相片（可選）", "type": 11, "required": False},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
             ]
