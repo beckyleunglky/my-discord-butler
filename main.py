@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import base64
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -71,8 +72,8 @@ def fetch_single_sheet(sheet_name):
         res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=8)
         if res.status_code == 200:
             values = res.json().get("values", [])
-            if len(values) > 51:
-                values = [values[0]] + values[-50:]
+            if len(values) > 31:
+                values = [values[0]] + values[-30:]
             return sheet_name, values
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
@@ -85,9 +86,11 @@ def read_all_sheets_fast():
     return dict(results)
 
 def make_dedup_key(row):
-    d = str(row[0]).strip().lower()
-    c = str(row[1]).strip().lower()
-    item = re.sub(r"\s+", "", str(row[2]).strip().lower())
+    if not isinstance(row, list) or len(row) < 3:
+        return None
+    d = str(row[0]).strip()
+    c = str(row[1]).strip()
+    item = str(row[2]).strip().lower()
     return f"{d}|{c}|{item}"
 
 def write_to_sheet(sheet_name, rows, existing_values=None):
@@ -97,15 +100,17 @@ def write_to_sheet(sheet_name, rows, existing_values=None):
 
         if sheet_name == "medical record" and existing_values:
             for r in existing_values[1:]:
-                if len(r) >= 3:
-                    seen_keys.add(make_dedup_key(r))
+                k = make_dedup_key(r)
+                if k:
+                    seen_keys.add(k)
 
         for row in rows:
-            if sheet_name == "medical record" and len(row) >= 3:
-                key = make_dedup_key(row)
-                if key in seen_keys:
+            if sheet_name == "medical record":
+                k = make_dedup_key(row)
+                if k and k in seen_keys:
                     continue
-                seen_keys.add(key)
+                if k:
+                    seen_keys.add(k)
             clean_rows.append(row)
 
         if not clean_rows:
@@ -129,78 +134,91 @@ def extract_json_safely(raw_text):
 def call_gemini_fallback(user_prompt, valid_image_urls):
     if not GEMINI_API_KEY:
         raise Exception("未設定 GEMINI_API_KEY")
-    import base64
+
+    models_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+    m_res = requests.get(models_url, timeout=10)
+    avail_models = []
+    if m_res.status_code == 200:
+        for m in m_res.json().get("models", []):
+            name = m.get("name", "")
+            methods = m.get("supportedGenerationMethods", [])
+            if "generateContent" in methods and "flash" in name and "lite" not in name:
+                avail_models.append(name)
+    avail_models.sort(reverse=True)
+    if not avail_models:
+        avail_models = ["models/gemini-3.8-flash"]
+
     parts = [{"text": SYSTEM_PROMPT + "\n\n" + user_prompt}]
-    for url in valid_image_urls:
-        img_res = requests.get(url, timeout=10)
+    for img_url in valid_image_urls:
+        img_res = requests.get(img_url, timeout=15)
         if img_res.status_code == 200:
             mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
-            b64 = base64.b64encode(img_res.content).decode("utf-8")
-            parts.append({"inline_data": {"mime_type": mime, "data": b64}})
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    res = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=30)
-    if res.status_code != 200:
-        raise Exception(f"Gemini 錯誤 ({res.status_code}): {res.text}")
-    text = res.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return extract_json_safely(text)
-
-def call_groq_ai(user_prompt, valid_image_urls):
-    if not GROQ_API_KEY:
-        raise Exception("未設定 GROQ_API_KEY")
-
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
-    }
-    host = ".".join(["api", "groq", "com"])
-    base_url = "https://" + host + "/openai/v1"
-
-    models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
-    skip_words = ["whisper", "guard", "tts", "safeguard", "orpheus", "compound"]
-    avail_ids = [
-        m["id"] for m in models_res.json().get("data", [])
-        if not any(w in m["id"].lower() for w in skip_words)
-    ]
-
-    if valid_image_urls:
-        user_content = [{"type": "text", "text": user_prompt}]
-        for url in valid_image_urls:
-            user_content.append({"type": "image_url", "image_url": {"url": url}})
-        vision_first = [m for m in avail_ids if any(k in m.lower() for k in ["scout", "maverick", "vision", "vl", "llama-4"])]
-        others = [m for m in avail_ids if m not in vision_first]
-        candidates = vision_first + others
-    else:
-        fast_direct = [m for m in avail_ids if any(k in m.lower() for k in ["70b", "maverick", "scout", "8b"])]
-        others = [m for m in avail_ids if m not in fast_direct]
-        candidates = fast_direct + others
-        user_content = user_prompt
+            b64_data = base64.b64encode(img_res.content).decode("utf-8")
+            parts.append({"inline_data": {"mime_type": mime, "data": b64_data}})
 
     last_err = ""
-    for model_name in candidates:
+    for model_full_name in avail_models:
+        api_url = f"https://generativelanguage.googleapis.com/v1beta/{model_full_name}:generateContent?key={GEMINI_API_KEY}"
         payload = {
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content}
-            ],
-            "temperature": 0.1,
-            "max_tokens": 2048
+            "contents": [{"parts": parts}],
+            "generationConfig": {"temperature": 0.1}
         }
-        res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
+        res = requests.post(api_url, json=payload, timeout=30)
         if res.status_code == 200:
-            first_choice = next(iter(res.json()["choices"]))
-            raw_text = first_choice["message"]["content"]
-            try:
-                return extract_json_safely(raw_text)
-            except Exception:
-                last_err = f"{model_name} 格式異常"
-                continue
+            data = res.json()
+            raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+            return extract_json_safely(raw_text)
         last_err = f"({res.status_code}) {res.text}"
 
-    if GEMINI_API_KEY:
-        return call_gemini_fallback(user_prompt, valid_image_urls)
+    raise Exception(f"Gemini 錯誤: {last_err}")
 
-    raise Exception(f"Groq 模型暫時繁忙: {last_err}")
+def call_ai_smart(user_prompt, valid_image_urls):
+    if GROQ_API_KEY:
+        headers = {
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type": "application/json"
+        }
+        host = ".".join(["api", "groq", "com"])
+        base_url = "https://" + host + "/openai/v1"
+
+        try:
+            models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
+            avail_ids = [
+                m["id"] for m in models_res.json().get("data", [])
+                if not any(bad in m["id"] for bad in ["whisper", "guard", "tts", "safeguard", "orpheus", "compound"])
+            ]
+
+            if valid_image_urls:
+                user_content = [{"type": "text", "text": user_prompt}]
+                for url in valid_image_urls:
+                    user_content.append({"type": "image_url", "image_url": {"url": url}})
+                vision_first = [m for m in avail_ids if any(v in m for v in ["scout", "maverick", "vision", "vl", "llama-4"])]
+                candidates = vision_first if vision_first else avail_ids
+            else:
+                fast_direct = [m for m in avail_ids if any(k in m for k in ["70b", "maverick", "scout", "8b"])]
+                others = [m for m in avail_ids if m not in fast_direct]
+                candidates = fast_direct + others
+                user_content = user_prompt
+
+            for model_name in candidates:
+                payload = {
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": user_content}
+                    ],
+                    "temperature": 0.1,
+                    "max_tokens": 2048
+                }
+                res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
+                if res.status_code == 200:
+                    first_choice = next(iter(res.json()["choices"]))
+                    raw_text = first_choice["message"]["content"]
+                    return extract_json_safely(raw_text)
+        except Exception as e:
+            print(f"Groq 嘗試失敗，切換備援: {e}")
+
+    return call_gemini_fallback(user_prompt, valid_image_urls)
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -241,7 +259,7 @@ def handle_slash_command_bg(interaction_data):
 【用戶最新訊息】
 {user_text}
 """
-        result = call_groq_ai(user_prompt, valid_image_urls)
+        result = call_ai_smart(user_prompt, valid_image_urls)
 
         write_failed = False
         for write_job in result.get("writes", []):
