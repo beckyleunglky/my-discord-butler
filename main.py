@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import base64
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -12,6 +13,7 @@ from nacl.exceptions import BadSignatureError
 
 DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 
 app = Flask(__name__)
@@ -119,7 +121,28 @@ def extract_json_safely(raw_text):
         return json.loads(cleaned[start:end+1])
     raise Exception("AI 未回傳有效 JSON 格式")
 
-def call_groq_ai(user_prompt, valid_image_urls):
+def call_gemini_fallback(user_prompt, valid_image_urls):
+    if not GEMINI_API_KEY:
+        raise Exception("未設定後備 GEMINI_API_KEY")
+
+    parts = [{"text": SYSTEM_PROMPT + "\n\n" + user_prompt}]
+    for img_url in valid_image_urls:
+        img_res = requests.get(img_url, timeout=15)
+        if img_res.status_code == 200:
+            mime_type = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
+            b64_data = base64.b64encode(img_res.content).decode("utf-8")
+            parts.append({"inline_data": {"mime_type": mime_type, "data": b64_data}})
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = {"contents": [{"parts": parts}]}
+    res = requests.post(url, json=payload, timeout=30)
+    if res.status_code == 200:
+        data = res.json()
+        raw_text = data["candidates"][0]["content"]["parts"][0]["text"]
+        return extract_json_safely(raw_text)
+    raise Exception(f"Gemini 備援錯誤 ({res.status_code}): {res.text}")
+
+def call_ai_smart(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
 
@@ -131,18 +154,20 @@ def call_groq_ai(user_prompt, valid_image_urls):
     base_url = "https://" + host + "/openai/v1"
 
     models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
+    banned_words = ["whisper", "guard", "tts", "safeguard", "orpheus", "compound", "embed"]
     avail_ids = [
         m["id"] for m in models_res.json().get("data", [])
-        if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"] and "safeguard" not in m["id"]
+        if not any(b in m["id"].lower() for b in banned_words)
     ]
 
     if valid_image_urls:
         user_content = [{"type": "text", "text": user_prompt}]
         for url in valid_image_urls:
             user_content.append({"type": "image_url", "image_url": {"url": url}})
-        candidates = avail_ids
+        vision_first = [m for m in avail_ids if any(k in m.lower() for k in ["scout", "maverick", "vision", "vl", "llama-4"])]
+        candidates = vision_first if vision_first else avail_ids
     else:
-        fast_direct = [m for m in avail_ids if "70b" in m or "maverick" in m or "scout" in m or "8b" in m]
+        fast_direct = [m for m in avail_ids if any(k in m.lower() for k in ["70b", "maverick", "scout", "8b"])]
         others = [m for m in avail_ids if m not in fast_direct]
         candidates = fast_direct + others
         user_content = user_prompt
@@ -167,9 +192,13 @@ def call_groq_ai(user_prompt, valid_image_urls):
             except Exception:
                 last_err = f"{model_name} 格式異常"
                 continue
-        last_err = f"({res.status_code}) {res.text}"
+        last_err = f"[{model_name}] ({res.status_code}) {res.text[:180]}"
 
-    raise Exception(f"Groq 模型暫時繁忙: {last_err}")
+    # 若 Groq 暫時額滿或失敗，自動嘗試 Gemini 備援
+    if GEMINI_API_KEY:
+        return call_gemini_fallback(user_prompt, valid_image_urls)
+
+    raise Exception(f"AI 處理超載，請等 30 秒再試。詳情: {last_err}")
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -210,7 +239,7 @@ def handle_slash_command_bg(interaction_data):
 【用戶最新訊息】
 {user_text}
 """
-        result = call_groq_ai(user_prompt, valid_image_urls)
+        result = call_ai_smart(user_prompt, valid_image_urls)
 
         write_failed = False
         for write_job in result.get("writes", []):
@@ -250,8 +279,8 @@ def setup_commands():
         {
             "name": "t",
             "description": "輸入文字記錄或查詢（無需再揀欄位）",
-            "integration_types": [0, 1],
-            "contexts": [0, 1, 2],
+            "integration_types": list(range(2)),
+            "contexts": list(range(3)),
             "options": [
                 {"name": "text", "description": "直接打字", "type": 3, "required": True}
             ]
@@ -259,8 +288,8 @@ def setup_commands():
         {
             "name": "p",
             "description": "上傳相片記錄（無需再揀欄位）",
-            "integration_types": [0, 1],
-            "contexts": [0, 1, 2],
+            "integration_types": list(range(2)),
+            "contexts": list(range(3)),
             "options": [
                 {"name": "image", "description": "直接揀相", "type": 11, "required": True},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
