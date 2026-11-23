@@ -1,9 +1,10 @@
 import os
 import re
 import json
+import time
 import base64
-import itertools
 import threading
+from itertools import islice
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz
@@ -20,6 +21,21 @@ GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
 app = Flask(__name__)
 WRITE_LOCK = threading.Lock()
 
+PAYMENT_METHODS = [
+    "八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"
+]
+
+PAYMENT_ALIASES = {
+    "octopus": "八達通", "八達通": "八達通",
+    "cash": "現金", "現金": "現金",
+    "earnmore": "Earn more", "earn more": "Earn more", "em": "Earn more",
+    "boc0012": "BOC 0012", "boc 0012": "BOC 0012", "0012": "BOC 0012", "boc": "BOC 0012",
+    "easy": "Easy",
+    "red": "Red",
+    "clear": "Clear",
+    "tb": "TB", "taobao": "TB", "淘寶": "TB"
+}
+
 SIMP_TO_TRAD = {
     "体脂率": "體脂率", "体脂": "體脂率", "内脏脂肪等级": "內臟脂肪等級", "内脏脂肪": "內臟脂肪等級",
     "基础代谢率": "基礎代謝率", "基础代谢": "基礎代謝率", "心脏指数": "心臟指數", "体水分": "體水分",
@@ -27,16 +43,33 @@ SIMP_TO_TRAD = {
     "蛋白质": "蛋白質", "体重": "體重", "肌肉量": "肌肉量", "脂肪量": "脂肪量", "骨量": "骨量", "心率": "心率"
 }
 
-PAYMENT_METHODS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
-
 def to_trad_text(text):
     res = str(text).strip()
     for simp, trad in SIMP_TO_TRAD.items():
         res = res.replace(simp, trad)
     return res.replace("岁", "歲")
 
+def normalize_payment(pay_str, available_methods):
+    raw = str(pay_str).strip()
+    if not raw or raw == "-":
+        return "-"
+    low = raw.lower().replace(" ", "")
+    for alias, canonical in PAYMENT_ALIASES.items():
+        if low == alias.replace(" ", ""):
+            return canonical
+    for m in available_methods:
+        if low == m.lower().replace(" ", ""):
+            return m
+    return raw
+
+def get_col(row, idx, default=""):
+    val = next(islice(row, idx, idx + 1), default)
+    return str(val).strip()
+
 def normalize_date_str(val):
     s = str(val).strip()
+    if not s:
+        return ""
     if "T" in s and s.endswith("Z"):
         try:
             dt_utc = datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -49,53 +82,40 @@ def normalize_date_str(val):
         return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     return s
 
-def normalize_payment(val, user_text=""):
-    combined = f"{val} {user_text}".lower()
-    mapping = [
-        (["八達通", "octopus"], "八達通"),
-        (["現金", "cash"], "現金"),
-        (["earn more", "earnmore", "安信"], "Earn more"),
-        (["boc 0012", "boc0012", "0012", "中銀0012"], "BOC 0012"),
-        (["easy", "dbs easy"], "Easy"),
-        (["red", "hsbc red"], "Red"),
-        (["clear", "citi clear"], "Clear"),
-        (["tb", "taobao", "淘寶"], "TB")
-    ]
-    for keywords, canonical in mapping:
-        for kw in keywords:
-            if kw in combined:
-                return canonical
-    v_clean = str(val).strip()
-    if v_clean and v_clean not in ["未註明", "未知", "無", "None", "null"]:
-        return v_clean
-    return "未註明"
+def parse_num(val_str):
+    m = re.search(r"[-+]?[\d.]+", str(val_str))
+    try:
+        return float(m.group()) if m else 0.0
+    except Exception:
+        return 0.0
 
-SYSTEM_PROMPT = """
-你係我嘅「私人生活總管」（香港背景）。
+def build_system_prompt(available_payments):
+    pay_list_str = "、".join(available_payments)
+    return f"""
+你係我嘅「私人生活總管」。
 【說話風格（極重要）】
 極度精簡、直接了當，問乜答乜，嚴禁講任何開場白（如「你好」）或結尾廢話（如「請隨時告訴我」）。
-若用戶只是「查詢、提問或核對過往紀錄」（例如「今日食咗維他命B未？」、「今日欠幾多蛋白質？」），"writes" 必須為空陣列 []，只根據歷史數據直接回答！
+若用戶只是「查詢、提問或核對過往紀錄」（例如「今日食咗維他命B未？」、「今日用咗幾多錢？」、「最近體重點？」、「昨晚用咗咩護膚品？」），"writes" 必須為空陣列 []，只回答查詢結果！
 只有當用戶明確「新增紀錄」或「傳送食物/體重/收據/皮膚相片」時，才在 "writes" 填入新資料。
 
 你必須嚴格輸出純 JSON 格式（不要加任何其他解釋文字），結構如下：
-{
+{{
   "writes": [
-    {
+    {{
       "sheet": "intake 或 medical record 或 accounting 或 skincare",
       "rows": [
         ["欄位1", "欄位2", "..."]
       ]
-    }
+    }}
   ],
   "reply": "極簡確認結果"
-}
+}}
 
 ### 【4 個分頁與嚴格欄位規則】
 1. **分頁 intake（7 欄）：** 日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量
    - 收到新食物、飲品或 Supplement，必須寫入此表！多項則拆成多行。
    - 日期 YYYY-MM-DD，時間 HH:MM（用系統提供嘅香港時間）。
    - 估算填入：蛋白質（如 10g）、鐵質（如 1.8mg）、熱量（如 120kcal）。
-   - reply 只需簡報已記錄項目及營養數值（系統會自動在結尾附上精準全日營養累計）。
 
 2. **分頁 medical record（4 欄）：** 日期 | 類別 | 項目 | 數值
    - 收到輕牛截圖、驗血報告或體重數據，每個指標拆一行，所有指標名稱必須輸出繁體中文。
@@ -105,11 +125,9 @@ SYSTEM_PROMPT = """
 3. **分頁 accounting（8 欄）：** 日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫
    - 日期 YYYY-MM-DD。
    - 消費類別 嚴格歸類為：食、衣、住、行、娛樂、教育、醫療與保健、個人護理（睇醫生、藥物、Supplement 歸「醫療與保健」；洗面乳、護膚品、個人日用品歸「個人護理」）。
-   - 交通車資自動計算：若用戶記錄香港地鐵／巴士／渡輪車資但未寫銀碼（例如「車資 地鐵黃大仙葵芳 八達通」），請直接按香港最新成人車費（如港鐵黃大仙至葵芳成人八達通 $9.2）自動填入單價與總金額，切勿反問「請提供金額」！
-   - 數量 填純數字（預設 1）；單價 與 總金額 填純數字（純出庫填 0）。
-   - 付款方式 必須優先從用戶訊息識別並標準化為以下指定選項之一：八達通、現金、Earn more、BOC 0012、Easy、Red、Clear、TB（或歷史表中已出現過的新增付款方式）；若訊息確實無提及任何付款工具才填 未註明，純出庫填 -。
+   - 數量 填純數字（預設 1）；單價 與 總金額 填純數字（純出庫填 0）。若用戶記錄香港地鐵／巴士車資但未寫銀碼，請按最新香港成人八達通車費自動估算填入（例如港鐵黃大仙至葵芳成人八達通為 9.2），切勿反問「請提供金額」。
+   - 付款方式 必須從以下指定選項中揀選最匹配一項：{pay_list_str}（例如 red 填 Red、0012 填 BOC 0012、tb 或淘寶 填 TB；若無提及填 未註明，純出庫填 -）。
    - 出/入庫 填帶正負號純數字：入庫填 +數量（如 +3）；出庫填 -數量（如 -1）；即時消費無庫存填 0。
-   - reply 只報已記帳項目、金額、付款方式及本月累計開支。
 
 4. **分頁 skincare（5 欄）：** 日期 | 早/晚 | 使用產品 | 使用儀器mode | 皮膚狀況
    - 日期 YYYY-MM-DD；早/晚 填 早 或 晚（12:00 前 早，12:00 後 晚）。
@@ -120,21 +138,17 @@ SYSTEM_PROMPT = """
 - 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 accounting 一筆出庫（護膚品歸 個人護理、Supplement 歸 醫療與保健，數量 1，單價 與 總金額 0，付款方式 -，出/入庫 -1）。
 """
 
-def extract_rows_from_response(resp_json):
-    if isinstance(resp_json, list):
-        return resp_json
-    if isinstance(resp_json, dict):
-        for k in ["values", "data", "rows", "records", "result"]:
-            if isinstance(resp_json.get(k), list):
-                return resp_json[k]
-    return []
-
 def fetch_single_sheet(sheet_name):
     try:
         res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=12)
         if res.status_code == 200:
-            values = extract_rows_from_response(res.json())
-            return sheet_name, values
+            data = res.json()
+            if isinstance(data, list):
+                return sheet_name, data
+            if isinstance(data, dict):
+                for key in ["values", "data", "rows", "records"]:
+                    if isinstance(data.get(key), list):
+                        return sheet_name, data.get(key)
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
     return sheet_name, []
@@ -145,63 +159,138 @@ def read_all_sheets_fast():
         results = executor.map(fetch_single_sheet, sheets)
     return dict(results)
 
-def get_col(row, idx):
-    return next(itertools.islice(row, idx, idx + 1), "")
-
-def parse_num(val_str):
-    m = re.search(r"[\d.]+", str(val_str))
-    return float(m.group()) if m else 0.0
-
-def get_dynamic_payment_methods(history_data):
+def get_dynamic_payment_methods(acc_rows):
     methods = list(PAYMENT_METHODS)
-    acc_rows = history_data.get("accounting", [])
+    seen_low = {m.lower().replace(" ", "") for m in methods}
     for r in acc_rows:
-        if len(r) >= 7:
-            pm = str(get_col(r, 6)).strip()
-            if pm and pm not in ["付款方式", "未註明", "-", ""] and pm not in methods:
-                methods.append(pm)
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+            continue
+        pay = get_col(r, 6)
+        if pay and pay not in ["-", "未註明", "付款方式"]:
+            norm = normalize_payment(pay, methods)
+            low = norm.lower().replace(" ", "")
+            if low not in seen_low:
+                seen_low.add(low)
+                methods.append(norm)
     return methods
 
-def calc_daily_nutrition_summary(history_data, current_date):
-    intake_rows = history_data.get("intake", [])
-    med_rows = history_data.get("medical record", [])
+def calc_all_sheets_summary(history_data, current_date):
+    current_month = current_date[:7]
 
+    # 1. intake 統計
+    intake_rows = history_data.get("intake", [])
     total_p, total_fe, total_kcal = 0.0, 0.0, 0.0
     today_items = []
     for r in intake_rows:
-        if len(r) >= 7:
-            d_str = normalize_date_str(get_col(r, 0))
-            if d_str == current_date:
-                food_name = str(get_col(r, 2)).strip()
-                portion = str(get_col(r, 3)).strip()
-                today_items.append(f"{food_name}({portion})")
-                total_p += parse_num(get_col(r, 4))
-                total_fe += parse_num(get_col(r, 5))
-                total_kcal += parse_num(get_col(r, 6))
+        d_str = normalize_date_str(get_col(r, 0))
+        if d_str == current_date:
+            t_str = get_col(r, 1)
+            food = get_col(r, 2)
+            portion = get_col(r, 3)
+            p_val = parse_num(get_col(r, 4))
+            fe_val = parse_num(get_col(r, 5))
+            kcal_val = parse_num(get_col(r, 6))
+            today_items.append(f"{t_str} {food}({portion})")
+            total_p += p_val
+            total_fe += fe_val
+            total_kcal += kcal_val
 
-    latest_weight = None
-    for r in reversed(med_rows):
-        if len(r) >= 4:
-            item_name = to_trad_text(get_col(r, 2))
-            if item_name == "體重":
-                w = parse_num(get_col(r, 3))
-                if w > 0:
-                    latest_weight = w
-                    break
+    # 2. medical record 統計（最新體重及最近體重變化）
+    med_rows = history_data.get("medical record", [])
+    weight_records = []
+    today_med_items = []
+    for r in med_rows:
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+            continue
+        item = to_trad_text(get_col(r, 2))
+        val_str = to_trad_text(get_col(r, 3))
+        if d_str == current_date:
+            today_med_items.append(f"{item}:{val_str}")
+        if item == "體重":
+            w = parse_num(val_str)
+            if w > 0:
+                weight_records.append((d_str, w))
 
+    latest_weight = weight_records[-1][1] if weight_records else None
+    prev_weight = weight_records[-2][1] if len(weight_records) >= 2 else None
+    weight_diff = round(latest_weight - prev_weight, 2) if (latest_weight and prev_weight) else None
     target_p = round(latest_weight * 1.6, 1) if latest_weight else 100.0
-    rem_p = round(max(0.0, target_p - total_p), 1)
+
+    # 3. accounting 統計（今日開支、本月開支、按類別/付款方式累計、庫存淨餘額）
+    acc_rows = history_data.get("accounting", [])
+    today_spend = 0.0
+    month_spend = 0.0
+    cat_spend = {}
+    pay_spend = {}
+    stock_map = {}
+    for r in acc_rows:
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+            continue
+        cat = get_col(r, 1) or "其他"
+        item = get_col(r, 2)
+        amt = parse_num(get_col(r, 5))
+        pay = get_col(r, 6) or "未註明"
+        stock_delta = parse_num(get_col(r, 7))
+
+        if d_str == current_date:
+            today_spend += amt
+        if d_str.startswith(current_month):
+            month_spend += amt
+            cat_spend[cat] = round(cat_spend.get(cat, 0.0) + amt, 1)
+            if amt > 0:
+                pay_spend[pay] = round(pay_spend.get(pay, 0.0) + amt, 1)
+        if item and stock_delta != 0:
+            stock_map[item] = round(stock_map.get(item, 0.0) + stock_delta, 1)
+
+    active_stocks = {k: int(v) if v.is_integer() else v for k, v in stock_map.items() if v != 0}
+
+    # 4. skincare 統計（今日早晚護膚及本月總打卡次數）
+    skin_rows = history_data.get("skincare", [])
+    today_skin = []
+    month_skin_days = set()
+    for r in skin_rows:
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+            continue
+        period = get_col(r, 1)
+        prods = get_col(r, 2)
+        mode = get_col(r, 3)
+        if d_str == current_date:
+            today_skin.append(f"{period}: {prods} (儀器:{mode})")
+        if d_str.startswith(current_month):
+            month_skin_days.add(d_str)
+
     return {
-        "今日已記錄食物": today_items,
-        "今日已累計蛋白質_g": round(total_p, 1),
-        "今日已累計鐵質_mg": round(total_fe, 1),
-        "今日已累計熱量_kcal": round(total_kcal, 1),
-        "最新體重_kg": latest_weight,
-        "每日蛋白質目標_g": target_p,
-        "尚差蛋白質_g": rem_p
+        "intake": {
+            "今日已記錄食物": today_items,
+            "今日累計蛋白質_g": round(total_p, 1),
+            "今日累計鐵質_mg": round(total_fe, 1),
+            "今日累計熱量_kcal": round(total_kcal, 1),
+            "每日蛋白質目標_g": target_p,
+            "尚差蛋白質_g": round(max(0.0, target_p - total_p), 1)
+        },
+        "medical_record": {
+            "最新體重_kg": latest_weight,
+            "與上次體重變化_kg": weight_diff,
+            "今日已記錄指標數量": len(today_med_items)
+        },
+        "accounting": {
+            "今日累計開支": round(today_spend, 1),
+            "本月累計開支": round(month_spend, 1),
+            "本月各類別開支": cat_spend,
+            "本月各付款方式開支": pay_spend,
+            "現有物品庫存結餘": active_stocks
+        },
+        "skincare": {
+            "今日護膚紀錄": today_skin,
+            "本月累計護膚天數": len(month_skin_days)
+        }
     }
 
-def write_to_sheet(sheet_name, rows, user_text=""):
+def write_to_sheet(sheet_name, rows, available_payments):
     with WRITE_LOCK:
         try:
             clean_rows = []
@@ -210,12 +299,10 @@ def write_to_sheet(sheet_name, rows, user_text=""):
             if sheet_name == "medical record":
                 _, latest_values = fetch_single_sheet("medical record")
                 for r in latest_values:
-                    if len(r) >= 3:
-                        d_str = normalize_date_str(get_col(r, 0))
-                        cat_str = to_trad_text(get_col(r, 1))
-                        item_str = to_trad_text(get_col(r, 2))
-                        if re.match(r"\d{4}-\d{2}-\d{2}", d_str):
-                            seen_keys.add(f"{d_str}|{cat_str}|{item_str}")
+                    d_str = normalize_date_str(get_col(r, 0))
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+                        key = f"{d_str}|{to_trad_text(get_col(r, 1))}|{to_trad_text(get_col(r, 2))}"
+                        seen_keys.add(key)
 
             for row in rows:
                 if sheet_name == "medical record" and len(row) >= 4:
@@ -228,12 +315,10 @@ def write_to_sheet(sheet_name, rows, user_text=""):
                         continue
                     seen_keys.add(key)
                     clean_rows.append([d_str, trad_cat, trad_item, trad_val])
-                elif sheet_name == "accounting" and len(row) >= 8:
-                    row_list = list(row)
-                    io_val = str(get_col(row_list, 7)).strip()
-                    if io_val != "-1":
-                        row_list[6] = normalize_payment(get_col(row_list, 6), user_text)
-                    clean_rows.append(row_list)
+                elif sheet_name == "accounting" and len(row) >= 7:
+                    row_copy = list(row)
+                    row_copy[6] = normalize_payment(row_copy[6], available_payments)
+                    clean_rows.append(row_copy)
                 else:
                     clean_rows.append(row)
 
@@ -256,49 +341,56 @@ def extract_json_safely(raw_text):
     raise Exception("AI 未回傳有效 JSON 格式")
 
 def get_valid_gemini_models():
-    default_models = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
-        res = requests.get(url, timeout=8)
+        res = requests.get(url, timeout=10)
         if res.status_code == 200:
             models = res.json().get("models", [])
             valid = []
             for m in models:
-                name = m.get("name", "").replace("models/", "")
+                name = m.get("name", "")
                 methods = m.get("supportedGenerationMethods", [])
-                if "generateContent" in methods and "flash" in name and not any(old in name for old in ["1.0", "1.5", "2.0", "tts", "audio", "image"]):
+                if "generateContent" in methods and "flash" in name and "1.5" not in name and "2.0" not in name:
                     valid.append(name)
+            valid.sort(key=lambda x: ("3.8" not in x and "3" not in x, "lite" in x))
             if valid:
-                valid.sort(reverse=True)
                 return valid
-    except Exception:
-        pass
-    return default_models
+    except Exception as e:
+        print(f"查詢 Gemini 模型失敗: {e}")
+    return ["models/gemini-3.8-flash", "models/gemini-2.5-flash"]
 
-def call_gemini_vision(user_prompt, valid_image_urls):
+def call_gemini_vision(sys_prompt, user_prompt, valid_image_urls):
     if not GEMINI_API_KEY:
         raise Exception("未設定 GEMINI_API_KEY")
-    parts = [{"text": SYSTEM_PROMPT + "\n\n" + user_prompt}]
+    parts = [{"text": sys_prompt + "\n\n" + user_prompt}]
     for url in valid_image_urls:
         img_res = requests.get(url, timeout=15)
         mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
         b64 = base64.b64encode(img_res.content).decode("utf-8")
         parts.append({"inline_data": {"mime_type": mime, "data": b64}})
 
-    gemini_models = get_valid_gemini_models()
+    candidate_models = get_valid_gemini_models()
     last_err = ""
-    for g_model in gemini_models:
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={GEMINI_API_KEY}"
-        res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=30)
-        if res.status_code == 200:
-            cand = next(iter(res.json()["candidates"]))
-            part = next(iter(cand["content"]["parts"]))
-            return extract_json_safely(part["text"])
-        last_err = f"({res.status_code}) {res.text[:180]}"
+    for model_path in candidate_models:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:generateContent?key={GEMINI_API_KEY}"
+        for attempt in range(2):
+            res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=35)
+            if res.status_code == 200:
+                cands = res.json().get("candidates", [])
+                if cands:
+                    first_cand = next(iter(cands))
+                    part_list = first_cand.get("content", {}).get("parts", [])
+                    if part_list:
+                        text_out = next(iter(part_list)).get("text", "")
+                        return extract_json_safely(text_out)
+            last_err = f"{model_path} ({res.status_code})"
+            if res.status_code in [429, 503]:
+                time.sleep(2)
+            else:
+                break
+    raise Exception(f"Gemini 視覺暫時繁忙 ({last_err})，請稍後 10 秒再試。")
 
-    raise Exception(f"Gemini 暫時繁忙，請稍後再試: {last_err}")
-
-def call_groq_ai(user_prompt, valid_image_urls):
+def call_groq_ai(sys_prompt, user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
 
@@ -330,7 +422,7 @@ def call_groq_ai(user_prompt, valid_image_urls):
         payload = {
             "model": model_name,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": user_content}
             ],
             "temperature": 0.1,
@@ -344,19 +436,12 @@ def call_groq_ai(user_prompt, valid_image_urls):
             except Exception:
                 last_err = f"{model_name} 格式異常"
                 continue
-        last_err = f"({res.status_code}) {res.text[:180]}"
+        last_err = f"({res.status_code}) {res.text}"
 
     if valid_image_urls and GEMINI_API_KEY:
-        return call_gemini_vision(user_prompt, valid_image_urls)
+        return call_gemini_vision(sys_prompt, user_prompt, valid_image_urls)
 
     raise Exception(f"AI 模型暫時繁忙: {last_err}")
-
-def is_nutrition_related(user_text, writes):
-    if any(w.get("sheet") == "intake" for w in writes):
-        return True
-    nutri_keywords = ["蛋白", "熱量", "卡路里", "kcal", "鐵質", "食咗", "飲咗", "早餐", "午餐", "晚餐", "宵夜", "飲食", "營養", "維他命", "supplement", "補充劑"]
-    t_lower = user_text.lower()
-    return any(kw in t_lower for kw in nutri_keywords)
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
@@ -387,13 +472,16 @@ def handle_slash_command_bg(interaction_data):
 
     try:
         history_data = read_all_sheets_fast()
-        daily_stats = calc_daily_nutrition_summary(history_data, current_date)
-        dynamic_payments = get_dynamic_payment_methods(history_data)
+        available_payments = get_dynamic_payment_methods(history_data.get("accounting", []))
+        sys_prompt = build_system_prompt(available_payments)
+        all_stats_before = calc_all_sheets_summary(history_data, current_date)
 
         trimmed_history = {}
         for k, v in history_data.items():
             if len(v) > 35:
-                trimmed_history[k] = list(itertools.islice(v, 0, 1)) + list(itertools.islice(v, len(v) - 34, len(v)))
+                head_row = next(islice(v, 0, 1), [])
+                tail_rows = list(islice(v, len(v) - 34, None))
+                trimmed_history[k] = [head_row] + tail_rows
             else:
                 trimmed_history[k] = v
 
@@ -402,50 +490,70 @@ def handle_slash_command_bg(interaction_data):
 今日日期：{current_date}
 當前時間：{current_time}
 
-【可用付款方式清單（包含預設及歷史新增選項）】
-{json.dumps(dynamic_payments, ensure_ascii=False)}
-
-【Python 精準計算嘅今日營養與體重目標摘要】
-{json.dumps(daily_stats, ensure_ascii=False)}
+【Python 精準計算嘅 4 大分頁即時統計摘要（請務必以此為準回答查詢！）】
+{json.dumps(all_stats_before, ensure_ascii=False)}
 
 【各分頁現有歷史數據參考】
 {json.dumps(trimmed_history, ensure_ascii=False)}
 
 【用戶最新訊息】
-{user_text}
+{user_text if user_text else "（用戶上傳了相片，請自動識別並寫入對應表格）"}
 """
-        result = call_groq_ai(user_prompt, valid_image_urls)
-        writes = result.get("writes", [])
+        result = call_groq_ai(sys_prompt, user_prompt, valid_image_urls)
 
         write_failed = False
-        has_intake_write = False
-        for write_job in writes:
+        written_sheets = set()
+        for write_job in result.get("writes", []):
             target_sheet = write_job.get("sheet")
             rows_to_add = write_job.get("rows", [])
             if target_sheet and rows_to_add:
-                if target_sheet == "intake":
-                    has_intake_write = True
-                if not write_to_sheet(target_sheet, rows_to_add, user_text):
+                written_sheets.add(target_sheet)
+                if not write_to_sheet(target_sheet, rows_to_add, available_payments):
                     write_failed = True
 
+        # 寫入後重新讀取並精準計算 4 大分頁最新統計
+        if written_sheets and not write_failed:
+            latest_all = read_all_sheets_fast()
+            stats = calc_all_sheets_summary(latest_all, current_date)
+        else:
+            stats = all_stats_before
+
         reply_text = result.get("reply", "✅ 已處理完成！")
-
-        if is_nutrition_related(user_text, writes):
-            if has_intake_write:
-                _, updated_intake = fetch_single_sheet("intake")
-                history_data["intake"] = updated_intake
-                daily_stats = calc_daily_nutrition_summary(history_data, current_date)
-
-            stats_line = (
-                f"\n📊 今日累計：蛋白質 {daily_stats['今日已累計蛋白質_g']}g / "
-                f"目標 {daily_stats['每日蛋白質目標_g']}g（尚差 {daily_stats['尚差蛋白質_g']}g）｜"
-                f"熱量 {daily_stats['今日已累計熱量_kcal']}kcal"
-            )
-            if "今日累計" not in reply_text:
-                reply_text += stats_line
-
         if write_failed:
             reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
+
+        # 根據涉及的分頁或用戶查詢，自動附上對應分頁的 Python 硬算精準統計列
+        q_low = user_text.lower()
+        footer_lines = []
+
+        if "intake" in written_sheets or any(k in q_low for k in ["蛋白", "熱量", "卡路里", "鐵質", "食咗", "飲食", "營養", "欠幾多"]):
+            s_in = stats["intake"]
+            footer_lines.append(
+                f"📊 今日飲食：蛋白質 {s_in['今日累計蛋白質_g']}g / 目標 {s_in['每日蛋白質目標_g']}g（尚差 {s_in['尚差蛋白質_g']}g）｜熱量 {s_in['今日累計熱量_kcal']}kcal"
+            )
+
+        if "accounting" in written_sheets or any(k in q_low for k in ["錢", "開支", "洗咗", "消費", "幾多", "庫存", "剩返", "入庫", "出庫"]):
+            s_acc = stats["accounting"]
+            footer_lines.append(
+                f"💰 開支累計：今日 ${s_acc['今日累計開支']}｜本月 ${s_acc['本月累計開支']}"
+            )
+
+        if "medical record" in written_sheets or any(k in q_low for k in ["體重", "體脂", "驗血", "磅重", "輕牛"]):
+            s_med = stats["medical_record"]
+            if s_med["最新體重_kg"]:
+                diff_str = f"（較上次 {s_med['與上次體重變化_kg']:+}kg）" if s_med["與上次體重變化_kg"] is not None else ""
+                footer_lines.append(
+                    f"⚖️ 身體數據：最新體重 {s_med['最新體重_kg']}kg{diff_str}｜今日已錄 {s_med['今日已記錄指標數量']} 項指標"
+                )
+
+        if "skincare" in written_sheets or any(k in q_low for k in ["護膚", "skincare", "a醇", "精華", "美容儀", "rf", "ems", "面膜"]):
+            s_sk = stats["skincare"]
+            footer_lines.append(
+                f"✨ 護膚統計：今日已錄 {len(s_sk['今日護膚紀錄'])} 次｜本月累計護膚 {s_sk['本月累計護膚天數']} 日"
+            )
+
+        if footer_lines:
+            reply_text += "\n" + "\n".join(footer_lines)
 
         header = f"> {user_text}\n" if user_text else ""
         full_msg = header + reply_text
@@ -481,13 +589,13 @@ def setup_commands():
         },
         {
             "name": "p",
-            "description": "上傳相片記錄（支援一次最多3張圖）",
+            "description": "上傳相片記錄（支援同時上傳最多3張圖）",
             "integration_types": list(range(2)),
             "contexts": list(range(3)),
             "options": [
-                {"name": "image", "description": "第1張相片", "type": 11, "required": True},
-                {"name": "image2", "description": "第2張相片（可選）", "type": 11, "required": False},
-                {"name": "image3", "description": "第3張相片（可選）", "type": 11, "required": False},
+                {"name": "image", "description": "第1張相（必選）", "type": 11, "required": True},
+                {"name": "image2", "description": "第2張相（可選）", "type": 11, "required": False},
+                {"name": "image3", "description": "第3張相（可選）", "type": 11, "required": False},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
             ]
         }
