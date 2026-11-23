@@ -1,7 +1,7 @@
 import os
 import re
-import json
 import time
+import json
 import base64
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -37,14 +37,14 @@ def normalize_date_str(val):
     s = str(val).strip()
     m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
     if m:
-        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     return s
 
 SYSTEM_PROMPT = """
 你係我嘅「私人生活總管」。
 【說話風格（極重要）】
 極度精簡、直接了當，問乜答乜，嚴禁講任何開場白（如「你好」）或結尾廢話（如「請隨時告訴我」）。
-若用戶只是「查詢、提問或核對過往紀錄」（例如「今日欠幾多蛋白質？」、「今日累積咗幾多蛋白質？」、「我食過豆乳乳酪喎」），"writes" 必須為空陣列 []，只回答查詢結果！
+若用戶只是「查詢、提問或核對過往紀錄」（例如「今日累積咗幾多蛋白質？」、「我食過豆乳乳酪喎」），"writes" 必須為空陣列 []，只回答查詢結果！
 只有當用戶明確「新增紀錄」或「傳送食物/體重/收據/皮膚相片」時，才在 "writes" 填入新資料。
 
 你必須嚴格輸出純 JSON 格式（不要加任何其他解釋文字），結構如下：
@@ -65,11 +65,11 @@ SYSTEM_PROMPT = """
    - 收到新食物、飲品或 Supplement，必須寫入此表！多項則拆成多行。
    - 日期 YYYY-MM-DD，時間 HH:MM（用系統提供嘅香港時間）。
    - 估算填入：蛋白質（如 10g）、鐵質（如 1.8mg）、熱量（如 120kcal）。
-   - reply 計算今日累計時，必須直接使用系統提供嘅「今日已累計蛋白質_g」與「每日蛋白質目標_g」，不可自己改寫成 100g。
+   - reply 計算今日累計時，必須嚴格以系統提供嘅「今日已累計蛋白質_g」為基礎加上今次新增數值，並對比系統提供嘅「每日蛋白質目標_g」報出尚差克數。
 
 2. **分頁 medical record（4 欄）：** 日期 | 類別 | 項目 | 數值
    - 收到輕牛截圖、驗血報告或體重數據，每個指標拆一行，所有指標名稱必須輸出繁體中文。
-   - 嚴格去重：若同一張圖或同一日歷史紀錄中已出現相同「日期 + 類別 + 項目」，只准輸出一次！
+   - 嚴格去重：若同一批多張圖片（如2張輕牛截圖）或同一日歷史紀錄中已出現相同「日期 + 類別 + 項目」，只准輸出一次，絕不可重複！
    - 日期 YYYY-MM-DD；類別 填 磅重 或 驗血；項目 填繁體指標名；數值 填純數值連單位（如 56.3kg）。
 
 3. **分頁 accounting（8 欄）：** 日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫
@@ -87,7 +87,7 @@ SYSTEM_PROMPT = """
 - 講出「開咗新嘅【產品名】」或「用完【產品名】」時，必須同步寫入 accounting 一筆出庫（護膚品歸 個人護理、Supplement 歸 醫療與保健，數量 1，單價 與 總金額 0，付款方式 -，出/入庫 -1）。
 """
 
-def fetch_single_sheet(sheet_name, full=False):
+def fetch_single_sheet(sheet_name, full=True):
     try:
         res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=12)
         if res.status_code == 200:
@@ -131,15 +131,15 @@ def calc_daily_nutrition_summary(history_data, current_date):
                 break
 
     target_p = round(latest_weight * 1.6, 1) if latest_weight else 100.0
+    remain_p = round(max(0.0, target_p - total_p), 1)
     return {
-        "今日日期": current_date,
         "今日已記錄食物": today_items,
         "今日已累計蛋白質_g": round(total_p, 1),
         "今日已累計鐵質_mg": round(total_fe, 1),
         "今日已累計熱量_kcal": round(total_kcal, 1),
         "最新體重_kg": latest_weight,
         "每日蛋白質目標_g": target_p,
-        "目前尚差蛋白質_g": round(max(0.0, target_p - total_p), 1)
+        "尚差蛋白質_g": remain_p
     }
 
 def write_to_sheet(sheet_name, rows):
@@ -152,20 +152,22 @@ def write_to_sheet(sheet_name, rows):
                 _, latest_values = fetch_single_sheet("medical record", full=True)
                 for r in latest_values[1:]:
                     if len(r) >= 3:
-                        key = f"{normalize_date_str(r[0])}|{to_trad_text(r[1])}|{to_trad_text(r[2])}"
-                        seen_keys.add(key)
+                        d_norm = normalize_date_str(r[0])
+                        c_norm = to_trad_text(r[1])
+                        i_norm = to_trad_text(r[2])
+                        seen_keys.add(f"{d_norm}|{c_norm}|{i_norm}")
 
             for row in rows:
                 if sheet_name == "medical record" and len(row) >= 4:
-                    norm_d = normalize_date_str(row[0])
+                    d_norm = normalize_date_str(row[0])
                     trad_cat = to_trad_text(row[1])
                     trad_item = to_trad_text(row[2])
                     trad_val = to_trad_text(row[3])
-                    key = f"{norm_d}|{trad_cat}|{trad_item}"
+                    key = f"{d_norm}|{trad_cat}|{trad_item}"
                     if key in seen_keys:
                         continue
                     seen_keys.add(key)
-                    clean_rows.append([norm_d, trad_cat, trad_item, trad_val])
+                    clean_rows.append([d_norm, trad_cat, trad_item, trad_val])
                 else:
                     clean_rows.append(row)
 
@@ -198,41 +200,27 @@ def call_gemini_vision(user_prompt, valid_image_urls):
         b64 = base64.b64encode(img_res.content).decode("utf-8")
         parts.append({"inline_data": {"mime_type": mime, "data": b64}})
 
-    gemini_candidates = [
+    candidate_models = [
         "gemini-2.5-flash",
         "gemini-3.8-flash",
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash"
     ]
-    try:
-        m_res = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", timeout=10)
-        if m_res.status_code == 200:
-            dynamic_flash = [
-                m["name"].replace("models/", "")
-                for m in m_res.json().get("models", [])
-                if "flash" in m.get("name", "") and "generateContent" in m.get("supportedGenerationMethods", [])
-            ]
-            for dm in dynamic_flash:
-                if dm not in gemini_candidates:
-                    gemini_candidates.append(dm)
-    except Exception:
-        pass
-
     last_err = ""
-    for g_model in gemini_candidates:
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{g_model}:generateContent?key={GEMINI_API_KEY}"
+    for m_name in candidate_models:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={GEMINI_API_KEY}"
         for attempt in range(2):
-            res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=30)
+            res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=35)
             if res.status_code == 200:
                 text_out = res.json()["candidates"][0]["content"]["parts"][0]["text"]
                 return extract_json_safely(text_out)
-            last_err = f"({res.status_code}) {res.text[:150]}"
-            if res.status_code in (429, 503):
-                time.sleep(1.5)
+            last_err = f"({res.status_code}) {res.text[:200]}"
+            if res.status_code in (503, 429) and attempt == 0:
+                time.sleep(2)
                 continue
             break
 
-    raise Exception(f"Gemini 視覺模型暫時繁忙，請稍後再試: {last_err}")
+    raise Exception(f"Gemini 暫時繁忙，請稍後再試: {last_err}")
 
 def call_groq_ai(user_prompt, valid_image_urls):
     if not GROQ_API_KEY:
@@ -280,7 +268,7 @@ def call_groq_ai(user_prompt, valid_image_urls):
             except Exception:
                 last_err = f"{model_name} 格式異常"
                 continue
-        last_err = f"({res.status_code}) {res.text[:150]}"
+        last_err = f"({res.status_code}) {res.text[:200]}"
 
     if valid_image_urls and GEMINI_API_KEY:
         return call_gemini_vision(user_prompt, valid_image_urls)
@@ -302,7 +290,7 @@ def handle_slash_command_bg(interaction_data):
     for opt in options:
         if opt.get("name") == "text":
             user_text = str(opt.get("value", "")).strip()
-        elif opt.get("name") == "image":
+        elif opt.get("name") in ("image", "image2", "image3"):
             att_id = opt.get("value")
             att_info = resolved_attachments.get(att_id, {})
             if att_info.get("url"):
@@ -323,7 +311,7 @@ def handle_slash_command_bg(interaction_data):
 今日日期：{current_date}
 當前時間：{current_time}
 
-【Python 精準計算嘅今日營養與體重目標摘要（請務必以此為準進行累加！）】
+【Python 精準計算嘅今日營養與體重目標摘要（請務必以此為準！）】
 {json.dumps(daily_stats, ensure_ascii=False)}
 
 【各分頁現有歷史數據參考】
@@ -346,11 +334,13 @@ def handle_slash_command_bg(interaction_data):
                     write_failed = True
 
         reply_text = result.get("reply", "✅ 已處理完成！")
+
+        # 若剛寫入飲食紀錄，重新讀取一次計算最新真實累計，確保100%零誤差
         if wrote_intake and not write_failed:
-            _, latest_intake = fetch_single_sheet("intake", full=True)
-            history_data["intake"] = latest_intake
-            post_stats = calc_daily_nutrition_summary(history_data, current_date)
-            reply_text += f"\n📊 最新累計：蛋白質 {post_stats['今日已累計蛋白質_g']}g / 目標 {post_stats['每日蛋白質目標_g']}g（尚差 {post_stats['目前尚差蛋白質_g']}g）｜鐵質 {post_stats['今日已累計鐵質_mg']}mg｜熱量 {post_stats['今日已累計熱量_kcal']}kcal"
+            _, fresh_intake = fetch_single_sheet("intake", full=True)
+            history_data["intake"] = fresh_intake
+            fresh_stats = calc_daily_nutrition_summary(history_data, current_date)
+            reply_text += f"\n📊 今日最新累計：蛋白質 {fresh_stats['今日已累計蛋白質_g']}g / 目標 {fresh_stats['每日蛋白質目標_g']}g（尚差 {fresh_stats['尚差蛋白質_g']}g）"
 
         if write_failed:
             reply_text += "\n⚠️（Google Sheets 寫入時發生連線異常）"
@@ -389,11 +379,13 @@ def setup_commands():
         },
         {
             "name": "p",
-            "description": "上傳相片記錄（無需再揀欄位）",
+            "description": "上傳相片記錄（支援最多3張圖一次合併分析）",
             "integration_types": list(range(2)),
             "contexts": list(range(3)),
             "options": [
-                {"name": "image", "description": "直接揀相", "type": 11, "required": True},
+                {"name": "image", "description": "第1張相（必選）", "type": 11, "required": True},
+                {"name": "image2", "description": "第2張相（可選，例如輕牛長截圖後半段）", "type": 11, "required": False},
+                {"name": "image3", "description": "第3張相（可選）", "type": 11, "required": False},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
             ]
         }
