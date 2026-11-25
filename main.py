@@ -1,3 +1,4 @@
+# === [PART 1/5] START ===
 import os, re, json, base64, threading, itertools
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -24,7 +25,25 @@ SIMP_TO_TRAD = {
     "体年龄": "體年齡", "去脂体重": "去脂體重", "皮下脂肪率": "皮下脂肪率", "骨骼肌率": "骨骼肌率",
     "蛋白质": "蛋白質", "体重": "體重", "肌肉量": "肌肉量", "脂肪量": "脂肪量", "骨量": "骨量", "心率": "心率"
 }
+MTR_ZH_EN = {
+    "葵興": "Kwai Hing", "葵芳": "Kwai Fong", "荔景": "Lai King", "美孚": "Mei Foo",
+    "荔枝角": "Lai Chi Kok", "長沙灣": "Cheung Sha Wan", "深水埗": "Sham Shui Po",
+    "太子": "Prince Edward", "旺角": "Mong Kok", "油麻地": "Yau Ma Tei", "佐敦": "Jordan",
+    "尖沙咀": "Tsim Sha Tsui", "金鐘": "Admiralty", "中環": "Central", "荃灣": "Tsuen Wan",
+    "大窩口": "Tai Wo Hau", "石硤尾": "Shek Kip Mei", "九龍塘": "Kowloon Tong",
+    "樂富": "Lok Fu", "黃大仙": "Wong Tai Sin", "鑽石山": "Diamond Hill", "彩虹": "Choi Hung",
+    "九龍灣": "Kowloon Bay", "牛頭角": "Ngau Tau Kok", "觀塘": "Kwun Tong", "藍田": "Lam Tin",
+    "油塘": "Yau Tong", "調景嶺": "Tiu Keng Leng", "將軍澳": "Tseung Kwan O",
+    "灣仔": "Wan Chai", "銅鑼灣": "Causeway Bay", "天后": "Tin Hau", "炮台山": "Fortress Hill",
+    "北角": "North Point", "鰂魚涌": "Quarry Bay", "太古": "Tai Koo", "西灣河": "Sai Wan Ho",
+    "筲箕灣": "Shau Kei Wan", "杏花邨": "Heng Fa Chuen", "柴灣": "Chai Wan",
+    "紅磡": "Hung Hom", "沙田": "Sha Tin", "大圍": "Tai Wai", "大埔墟": "Tai Po Market",
+    "粉嶺": "Fanling", "上水": "Sheung Shui", "元朗": "Yuen Long", "屯門": "Tuen Mun",
+    "南昌": "Nam Cheong", "奧運": "Olympic", "九龍": "Kowloon", "香港": "Hong Kong", "東涌": "Tung Chung"
+}
+# === [PART 1/5] END ===
 
+# === [PART 2/5] START ===
 def col(row, idx):
     return next(itertools.islice(row, idx, idx + 1), "")
 
@@ -48,23 +67,6 @@ def norm_date(val):
 def parse_num(val):
     m = re.search(r"[-+]?[\d.]+", str(val))
     return float(m.group()) if m else 0.0
-
-MTR_ZH_EN = {
-    "葵興": "Kwai Hing", "葵芳": "Kwai Fong", "荔景": "Lai King", "美孚": "Mei Foo",
-    "荔枝角": "Lai Chi Kok", "長沙灣": "Cheung Sha Wan", "深水埗": "Sham Shui Po",
-    "太子": "Prince Edward", "旺角": "Mong Kok", "油麻地": "Yau Ma Tei", "佐敦": "Jordan",
-    "尖沙咀": "Tsim Sha Tsui", "金鐘": "Admiralty", "中環": "Central", "荃灣": "Tsuen Wan",
-    "大窩口": "Tai Wo Hau", "石硤尾": "Shek Kip Mei", "九龍塘": "Kowloon Tong",
-    "樂富": "Lok Fu", "黃大仙": "Wong Tai Sin", "鑽石山": "Diamond Hill", "彩虹": "Choi Hung",
-    "九龍灣": "Kowloon Bay", "牛頭角": "Ngau Tau Kok", "觀塘": "Kwun Tong", "藍田": "Lam Tin",
-    "油塘": "Yau Tong", "調景嶺": "Tiu Keng Leng", "將軍澳": "Tseung Kwan O",
-    "灣仔": "Wan Chai", "銅鑼灣": "Causeway Bay", "天后": "Tin Hau", "炮台山": "Fortress Hill",
-    "北角": "North Point", "鰂魚涌": "Quarry Bay", "太古": "Tai Koo", "西灣河": "Sai Wan Ho",
-    "筲箕灣": "Shau Kei Wan", "杏花邨": "Heng Fa Chuen", "柴灣": "Chai Wan",
-    "紅磡": "Hung Hom", "沙田": "Sha Tin", "大圍": "Tai Wai", "大埔墟": "Tai Po Market",
-    "粉嶺": "Fanling", "上水": "Sheung Shui", "元朗": "Yuen Long", "屯門": "Tuen Mun",
-    "南昌": "Nam Cheong", "奧運": "Olympic", "九龍": "Kowloon", "香港": "Hong Kong", "東涌": "Tung Chung"
-}
 
 def lookup_hk_transit_fare(text):
     try:
@@ -99,8 +101,6 @@ def lookup_hk_transit_fare(text):
     except Exception:
         pass
     return ""
-
-
 
 def fetch_sheet(name):
     try:
@@ -145,7 +145,9 @@ def write_rows(sheet, rows):
             return res.status_code == 200
         except Exception:
             return False
+# === [PART 2/5] END ===
 
+# === [PART 3/5] START ===
 def filter_recent_3_days(history, cur_date):
     try:
         base_dt = datetime.strptime(cur_date, "%Y-%m-%d")
@@ -159,7 +161,7 @@ def filter_recent_3_days(history, cur_date):
     return trimmed
 
 def compute_stats(history, cur_date):
-    cur_month = next(itertools.islice(cur_date, 0, 7), "")
+    cur_month = "".join(itertools.islice(cur_date, 0, 7))
     p_sum, kcal_sum = 0.0, 0.0
     for r in history.get("intake", []):
         if isinstance(r, list) and len(r) >= 7 and norm_date(col(r, 0)) == cur_date:
@@ -244,7 +246,9 @@ def check_date_spend_query(text, history, cur_date):
         return f"📅 {target_d} 暫無消費紀錄（總額：$0.0）。"
     lines = [f"📅 {target_d} 分類消費明細："] + [f"• {c}：${v}" for c, v in by_cat.items()] + [f"💰 總消費：${total}"]
     return "\n".join(lines)
+# === [PART 3/5] END ===
 
+# === [PART 4/5] START ===
 RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
 規則：
@@ -261,7 +265,7 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 def call_ai(prompt_text, img_b64_list=None):
     if GEMINI_API_KEY and img_b64_list:
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
-        for item in (img_b64_list or []):
+        for item in img_b64_list:
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in ["gemini-flash-latest", "gemini-pro-latest"]:
             try:
@@ -320,11 +324,6 @@ def process_message(user_id, text, img_b64_list=None):
     stats = compute_stats(history, cur_date)
     recent_3d = filter_recent_3_days(history, cur_date)
     fare_hint = lookup_hk_transit_fare(text)
-    if fare_hint and "$" in fare_hint:
-    fare_val = fare_hint.split("$").pop()
-    PENDING_ACTIONS[user_id] = [{"sheet": "accounting", "rows": [[cur_date, "行", text, 1, fare_val, fare_val, "八達通" if "八達通" in text else "未註明", 0]]}]
-    return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n• [記帳] {cur_date} | 行 | {text} x1 | 總額 ${fare_val} | {'八達通' if '八達通' in text else '未註明'} | 庫存 0"
-
     prev_pending = PENDING_ACTIONS.get(user_id)
 
     prompt = f"香港時間：{cur_date} {cur_time}\n可用付款方式：{stats.get('payment_methods')}\n官方車費提示：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
@@ -343,9 +342,11 @@ def process_message(user_id, text, img_b64_list=None):
         prev_txt = res.get("preview") or json.dumps(writes, ensure_ascii=False)
         return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n{prev_txt}"
 
-    return res.get("reply") or "✅ 完成"
+    return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
+# === [PART 4/5] END ===
 
 
+# === [PART 5/5] START ===
 HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>私人生活總管</title><style>
 body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;display:flex;flex-direction:column;height:100vh}
@@ -434,7 +435,7 @@ def bg_discord(data):
         elif str(o.get("name", "")).startswith("image"):
             info = resolved.get(o.get("value"), {})
             if info.get("url"):
-                r = requests.get(info.get("url"), timeout=15)
+                r = requests.get(info["url"], timeout=15)
                 imgs.append({"mime": r.headers.get("Content-Type", "image/jpeg").split(";").pop(0), "data": base64.b64encode(r.content).decode()})
     try:
         rep = process_message("discord_user", txt, imgs)
@@ -478,3 +479,4 @@ def interactions():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
+# === [PART 5/5] END ===
