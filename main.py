@@ -10,6 +10,39 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz
 import requests
+
+_FARE_CACHE = {"mtr": None, "bus": None}
+
+def lookup_hk_transit_fare(query_text):
+    try:
+        # 1. 查詢香港政府 Open Data 港鐵車費 CSV
+        if any(k in query_text for k in ["地鐵", "港鐵", "MTR", "mtr", "站"]):
+            if _FARE_CACHE["mtr"] is None:
+                url = "https://mtr.com.hk"
+                _FARE_CACHE["mtr"] = requests.get(url, timeout=8).content.decode("utf-8-sig").splitlines()
+            for line in _FARE_CACHE["mtr"][1:]:
+                cols = line.split(",")
+                if len(cols) >= 6 and cols[0] in query_text and cols[2] in query_text and cols[0] != cols[2]:
+                    return f"港鐵官方成人八達通車費（{cols[0]}↔{cols[2]}）：${cols[5]}"
+        # 2. 查詢香港政府 Open Data 巴士路線正價（九巴/城巴/隧巴）
+        m = re.search(r"\b([A-Za-z]?\d{1,3}[A-Za-z]?)\b", query_text)
+        if m and any(k in query_text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
+            route = m.group(1).upper()
+            if _FARE_CACHE["bus"] is None:
+                url = "https://data.gov.hk"
+                _FARE_CACHE["bus"] = requests.get(url, timeout=10).json().get("features", [])
+            fares = sorted({
+                str(f["properties"]["FULL_FARE"])
+                for f in _FARE_CACHE["bus"]
+                if str(f.get("properties", {}).get("ROUTE_NAMEE", "")).upper() == route
+            })
+            if fares:
+                return f"運輸署官方 {route} 號巴士成人正價（視乎方向/分段）：${' / $'.join(fares)}"
+    except Exception:
+        pass
+    return ""
+
+
 from flask import Flask, request, jsonify, render_template_string
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
