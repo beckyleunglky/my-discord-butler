@@ -49,17 +49,38 @@ def parse_num(val):
     m = re.search(r"[-+]?[\d.]+", str(val))
     return float(m.group()) if m else 0.0
 
+MTR_ZH_EN = {
+    "葵興": "Kwai Hing", "葵芳": "Kwai Fong", "荔景": "Lai King", "美孚": "Mei Foo",
+    "荔枝角": "Lai Chi Kok", "長沙灣": "Cheung Sha Wan", "深水埗": "Sham Shui Po",
+    "太子": "Prince Edward", "旺角": "Mong Kok", "油麻地": "Yau Ma Tei", "佐敦": "Jordan",
+    "尖沙咀": "Tsim Sha Tsui", "金鐘": "Admiralty", "中環": "Central", "荃灣": "Tsuen Wan",
+    "大窩口": "Tai Wo Hau", "石硤尾": "Shek Kip Mei", "九龍塘": "Kowloon Tong",
+    "樂富": "Lok Fu", "黃大仙": "Wong Tai Sin", "鑽石山": "Diamond Hill", "彩虹": "Choi Hung",
+    "九龍灣": "Kowloon Bay", "牛頭角": "Ngau Tau Kok", "觀塘": "Kwun Tong", "藍田": "Lam Tin",
+    "油塘": "Yau Tong", "調景嶺": "Tiu Keng Leng", "將軍澳": "Tseung Kwan O",
+    "灣仔": "Wan Chai", "銅鑼灣": "Causeway Bay", "天后": "Tin Hau", "炮台山": "Fortress Hill",
+    "北角": "North Point", "鰂魚涌": "Quarry Bay", "太古": "Tai Koo", "西灣河": "Sai Wan Ho",
+    "筲箕灣": "Shau Kei Wan", "杏花邨": "Heng Fa Chuen", "柴灣": "Chai Wan",
+    "紅磡": "Hung Hom", "沙田": "Sha Tin", "大圍": "Tai Wai", "大埔墟": "Tai Po Market",
+    "粉嶺": "Fanling", "上水": "Sheung Shui", "元朗": "Yuen Long", "屯門": "Tuen Mun",
+    "南昌": "Nam Cheong", "奧運": "Olympic", "九龍": "Kowloon", "香港": "Hong Kong", "東涌": "Tung Chung"
+}
+
 def lookup_hk_transit_fare(text):
     try:
         if any(k in text for k in ["地鐵", "港鐵", "MTR", "mtr", "站"]):
-            if _FARE_CACHE["mtr"] is None:
-                r = requests.get("https://mtr.com.hk", timeout=8)
-                _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
-            for line in itertools.islice(_FARE_CACHE["mtr"], 1, None):
-                c = [x.strip() for x in line.split(",")]
-                s1, s2, fare = col(c, 0), col(c, 2), col(c, 4)
-                if s1 and s2 and fare and s1 != s2 and s1 in text and s2 in text:
-                    return f"港鐵官方成人八達通車費（{s1}↔{s2}）：${fare}"
+            matched = [(zh, en) for zh, en in MTR_ZH_EN.items() if zh in text]
+            if len(matched) >= 2:
+                if _FARE_CACHE["mtr"] is None:
+                    r = requests.get("https://mtr.com.hk", timeout=8)
+                    _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
+                zh1, en1 = matched
+                zh2, en2 = matched
+                for line in itertools.islice(_FARE_CACHE["mtr"], 1, None):
+                    c = [x.strip() for x in line.split(",")]
+                    s1, s2, fare = col(c, 0), col(c, 2), col(c, 4)
+                    if {s1.lower(), s2.lower()} == {en1.lower(), en2.lower()} and fare:
+                        return f"港鐵官方成人八達通車費（{zh1}↔{zh2}）：${fare}"
         m = re.search(r"\b([A-Za-z]?\d{1,3}[A-Za-z]?)\b", text)
         if m and any(k in text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
             route = m.group(1).upper()
@@ -77,6 +98,7 @@ def lookup_hk_transit_fare(text):
     except Exception:
         pass
     return ""
+
 
 def fetch_sheet(name):
     try:
