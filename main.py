@@ -74,8 +74,9 @@ def lookup_hk_transit_fare(text):
                 if _FARE_CACHE["mtr"] is None:
                     r = requests.get("https://mtr.com.hk", timeout=8)
                     _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
-                zh1, en1 = matched
-                zh2, en2 = matched
+                p1, p2 = itertools.islice(matched, 0, 2)
+                zh1, en1 = p1
+                zh2, en2 = p2
                 for line in itertools.islice(_FARE_CACHE["mtr"], 1, None):
                     c = [x.strip() for x in line.split(",")]
                     s1, s2, fare = col(c, 0), col(c, 2), col(c, 4)
@@ -98,6 +99,7 @@ def lookup_hk_transit_fare(text):
     except Exception:
         pass
     return ""
+
 
 
 def fetch_sheet(name):
@@ -244,7 +246,7 @@ def check_date_spend_query(text, history, cur_date):
     return "\n".join(lines)
 
 RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": "極簡回覆"}
+{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
 規則：
 1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
 2. medical record(4欄): 日期|類別(磅重/驗血)|項目(全繁體)|數值(連單位)。同日同項目去重。
