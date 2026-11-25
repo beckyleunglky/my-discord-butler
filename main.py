@@ -1,4 +1,4 @@
-import os, re, json, base64, threading
+import os, re, json, base64, threading, itertools
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz, requests
@@ -18,13 +18,15 @@ PENDING_ACTIONS = {}
 _FARE_CACHE = {"mtr": None, "bus": None}
 
 PAYMENT_METHODS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
-PAY_ALIASES = {"0012": "BOC 0012", "boc": "BOC 0012", "earn": "Earn more", "淘寶": "TB", "tb": "TB", "cash": "現金", "octopus": "八達通"}
 SIMP_TO_TRAD = {
     "体脂率": "體脂率", "体脂": "體脂率", "内脏脂肪等级": "內臟脂肪等級", "内脏脂肪": "內臟脂肪等級",
     "基础代谢率": "基礎代謝率", "基础代谢": "基礎代謝率", "心脏指数": "心臟指數", "体水分": "體水分",
     "体年龄": "體年齡", "去脂体重": "去脂體重", "皮下脂肪率": "皮下脂肪率", "骨骼肌率": "骨骼肌率",
     "蛋白质": "蛋白質", "体重": "體重", "肌肉量": "肌肉量", "脂肪量": "脂肪量", "骨量": "骨量", "心率": "心率"
 }
+
+def col(row, idx):
+    return next(itertools.islice(row, idx, idx + 1), "")
 
 def to_trad(text):
     s = str(text).strip()
@@ -53,10 +55,11 @@ def lookup_hk_transit_fare(text):
             if _FARE_CACHE["mtr"] is None:
                 r = requests.get("https://mtr.com.hk", timeout=8)
                 _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
-            for line in _FARE_CACHE["mtr"][1:]:
+            for line in itertools.islice(_FARE_CACHE["mtr"], 1, None):
                 c = [x.strip() for x in line.split(",")]
-                if len(c) >= 6 and c[0] and c[2] and c[0] != c[2] and c[0] in text and c[2] in text:
-                    return f"港鐵官方成人八達通車費（{c[0]}↔{c[2]}）：${c[5]}"
+                s1, s2, fare = col(c, 0), col(c, 2), col(c, 4)
+                if s1 and s2 and fare and s1 != s2 and s1 in text and s2 in text:
+                    return f"港鐵官方成人八達通車費（{s1}↔{s2}）：${fare}"
         m = re.search(r"\b([A-Za-z]?\d{1,3}[A-Za-z]?)\b", text)
         if m and any(k in text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
             route = m.group(1).upper()
@@ -64,19 +67,16 @@ def lookup_hk_transit_fare(text):
                 r = requests.get("https://data.gov.hk", timeout=10)
                 _FARE_CACHE["bus"] = r.json().get("features", [])
             fares = sorted({
-                str(f["properties"]["FULL_FARE"]) for f in _FARE_CACHE["bus"]
+                str(f.get("properties", {}).get("FULL_FARE", ""))
+                for f in _FARE_CACHE["bus"]
                 if str(f.get("properties", {}).get("ROUTE_NAMEE", "")).upper() == route
             })
+            fares = [x for x in fares if x]
             if fares:
                 return f"運輸署官方 {route} 號巴士成人正價（視乎方向/分段）：${' / $'.join(fares)}"
     except Exception:
         pass
     return ""
-
-import itertools
-
-def col(row, idx):
-    return next(itertools.islice(row, idx, idx + 1), "")
 
 def fetch_sheet(name):
     try:
@@ -96,6 +96,32 @@ def read_all_sheets():
     with ThreadPoolExecutor(max_workers=4) as ex:
         return dict(ex.map(fetch_sheet, sheets))
 
+def write_rows(sheet, rows):
+    with WRITE_LOCK:
+        try:
+            clean, seen = [], set()
+            if sheet == "medical record":
+                _, existing = fetch_sheet("medical record")
+                for r in existing:
+                    if isinstance(r, list) and len(r) >= 3:
+                        seen.add(f"{norm_date(col(r, 0))}|{to_trad(col(r, 1))}|{to_trad(col(r, 2))}")
+            for row in rows:
+                if sheet == "medical record" and len(row) >= 4:
+                    d_s, c_s, i_s, v_s = norm_date(col(row, 0)), to_trad(col(row, 1)), to_trad(col(row, 2)), to_trad(col(row, 3))
+                    key = f"{d_s}|{c_s}|{i_s}"
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    clean.append([d_s, c_s, i_s, v_s])
+                else:
+                    clean.append(row)
+            if not clean:
+                return True
+            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": clean}, timeout=15)
+            return res.status_code == 200
+        except Exception:
+            return False
+
 def filter_recent_3_days(history, cur_date):
     try:
         base_dt = datetime.strptime(cur_date, "%Y-%m-%d")
@@ -105,11 +131,11 @@ def filter_recent_3_days(history, cur_date):
     trimmed = {}
     for k, rows in history.items():
         recent = [r for r in rows if isinstance(r, list) and len(r) > 0 and norm_date(col(r, 0)) in valid_dates]
-        trimmed[k] = recent[-25:]
+        trimmed[k] = list(itertools.islice(reversed(recent), 0, 25))[::-1]
     return trimmed
 
 def compute_stats(history, cur_date):
-    cur_month = cur_date[:7]
+    cur_month = next(itertools.islice(cur_date, 0, 7), "")
     p_sum, kcal_sum = 0.0, 0.0
     for r in history.get("intake", []):
         if isinstance(r, list) and len(r) >= 7 and norm_date(col(r, 0)) == cur_date:
@@ -135,8 +161,7 @@ def compute_stats(history, cur_date):
         d_str = norm_date(col(r, 0))
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
             continue
-        cat = str(col(r, 1)).strip()
-        item = str(col(r, 2)).strip()
+        cat, item = str(col(r, 1)).strip(), str(col(r, 2)).strip()
         amt = parse_num(col(r, 5))
         pay = str(col(r, 6)).strip() if len(r) > 6 else ""
         stk = parse_num(col(r, 7)) if len(r) > 7 else 0.0
@@ -175,12 +200,12 @@ def check_date_spend_query(text, history, cur_date):
     else:
         m = re.search(r"(\d{1,2})月(\d{1,2})[日號]?", text)
         if m:
-            target_d = f"{cur_date[:4]}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+            year_prefix = "".join(itertools.islice(cur_date, 0, 4))
+            target_d = f"{year_prefix}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
     if not target_d:
         return None
 
-    by_cat = {}
-    total = 0.0
+    by_cat, total = {}, 0.0
     for r in history.get("accounting", []):
         if isinstance(r, list) and len(r) >= 6 and norm_date(col(r, 0)) == target_d:
             cat = str(col(r, 1)).strip() or "其他"
@@ -190,45 +215,11 @@ def check_date_spend_query(text, history, cur_date):
                 total = round(total + amt, 1)
 
     if "食" in text:
-        food_amt = by_cat.get("食", 0.0)
-        return f"📅 {target_d} 飲食總消費：${food_amt}"
+        return f"📅 {target_d} 飲食總消費：${by_cat.get('食', 0.0)}"
     if not by_cat:
         return f"📅 {target_d} 暫無消費紀錄（總額：$0.0）。"
-    lines = [f"📅 {target_d} 分類消費明細："]
-    for c, v in by_cat.items():
-        lines.append(f"• {c}：${v}")
-    lines.append(f"💰 總消費：${total}")
+    lines = [f"📅 {target_d} 分類消費明細："] + [f"• {c}：${v}" for c, v in by_cat.items()] + [f"💰 總消費：${total}"]
     return "\n".join(lines)
-
-def write_rows(sheet, rows):
-    with WRITE_LOCK:
-        try:
-            clean = []
-            seen = set()
-            if sheet == "medical record":
-                _, existing = fetch_sheet("medical record")
-                for r in existing:
-                    if isinstance(r, list) and len(r) >= 3:
-                        seen.add(f"{norm_date(col(r, 0))}|{to_trad(col(r, 1))}|{to_trad(col(r, 2))}")
-            for row in rows:
-                if sheet == "medical record" and len(row) >= 4:
-                    d_s = norm_date(col(row, 0))
-                    c_s = to_trad(col(row, 1))
-                    i_s = to_trad(col(row, 2))
-                    v_s = to_trad(col(row, 3))
-                    key = f"{d_s}|{c_s}|{i_s}"
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    clean.append([d_s, c_s, i_s, v_s])
-                else:
-                    clean.append(row)
-            if not clean:
-                return True
-            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": clean}, timeout=15)
-            return res.status_code == 200
-        except Exception:
-            return False
 
 RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": "極簡回覆"}
@@ -236,7 +227,7 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
 2. medical record(4欄): 日期|類別(磅重/驗血)|項目(全繁體)|數值(連單位)。同日同項目去重。
 3. accounting(8欄): 日期|消費類別(食/衣/住/行/娛樂/教育/醫療與保健/個人護理)|項目|數量|單價|總金額|付款方式|出/入庫(+數量/-數量/0)。
-   - 若系統已提供官方港鐵/巴士車費（如 $9.2），直接採用該銀碼出預覽；若無寫金額且無官方車費，將「總金額」列入 missing。
+   - 若系統已提供官方港鐵/巴士車費（如 $9.2），直接採用該銀碼出預覽；若巴士有多個分段收費或無寫銀碼且無官方車費，將「總金額」列入 missing。
    - 若消費無寫付款方式（非純出庫），將「付款方式」列入 missing；若有寫則標準化為可用付款方式。
    - 開新產品或用完產品同步寫一筆出庫（單價0,總金額0,付款方式-,出/入庫-1）。
 4. skincare(5欄): 日期|早/晚|使用產品|使用儀器mode(無則無)|皮膚狀況(無則-)。
@@ -325,6 +316,7 @@ def process_message(user_id, text, img_b64_list=None):
 
     return res.get("reply") or "✅ 完成"
 
+
 HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>私人生活總管</title><style>
 body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;display:flex;flex-direction:column;height:100vh}
@@ -409,49 +401,51 @@ def bg_discord(data):
     txt, imgs = "", []
     for o in opts:
         if o.get("name") == "text":
-txt = str(o.get("value", "")).strip()
-elif str(o.get("name", "")).startswith("image"):
-info = resolved.get(o.get("value"), {})
-if info.get("url"):
-r = requests.get(info["url"], timeout=15)
-imgs.append({"mime": r.headers.get("Content-Type", "image/jpeg").split(";").pop(0), "data": base64.b64encode(r.content).decode()})
-try:
-rep = process_message("discord_user", txt, imgs)
-except Exception as e:
-rep = f"⚠️ {str(e)}"
-requests.post(url, json={"content": (f"> {txt}\n{rep}" if txt else rep)[:1950]})
+            txt = str(o.get("value", "")).strip()
+        elif str(o.get("name", "")).startswith("image"):
+            info = resolved.get(o.get("value"), {})
+            if info.get("url"):
+                r = requests.get(info.get("url"), timeout=15)
+                imgs.append({"mime": r.headers.get("Content-Type", "image/jpeg").split(";").pop(0), "data": base64.b64encode(r.content).decode()})
+    try:
+        rep = process_message("discord_user", txt, imgs)
+    except Exception as e:
+        rep = f"⚠️ {str(e)}"
+    requests.post(url, json={"content": (f"> {txt}\n{rep}" if txt else rep)[:1950]})
+
 @app.route("/setup")
 def setup_commands():
-app_id, bot_token = os.environ.get("DISCORD_APP_ID"), os.environ.get("DISCORD_TOKEN")
-if not app_id or not bot_token:
-return "Missing credentials", 400
-cmds = [
-{"name": "t", "description": "文字記錄或查詢", "integration_types":, "contexts":, "options": [{"name": "text", "description": "直接打字", "type": 3, "required": True}]},
-{"name": "p", "description": "上傳相片(最多3張)", "integration_types":, "contexts":, "options": [
-{"name": "image", "description": "第1張相", "type": 11, "required": True},
-{"name": "image2", "description": "第2張相(可選)", "type": 11, "required": False},
-{"name": "image3", "description": "第3張相(可選)", "type": 11, "required": False},
-{"name": "text", "description": "補充說明(可選)", "type": 3, "required": False}
-]}
-]
-r = requests.put(f"discord.com{app_id}/commands", headers={"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}, json=cmds)
-return jsonify({"status": r.status_code, "resp": r.json()})
+    app_id, bot_token = os.environ.get("DISCORD_APP_ID"), os.environ.get("DISCORD_TOKEN")
+    if not app_id or not bot_token:
+        return "Missing credentials", 400
+    cmds = [
+        {"name": "t", "description": "文字記錄或查詢", "integration_types": list(range(2)), "contexts": list(range(3)), "options": [{"name": "text", "description": "直接打字", "type": 3, "required": True}]},
+        {"name": "p", "description": "上傳相片(最多3張)", "integration_types": list(range(2)), "contexts": list(range(3)), "options": [
+            {"name": "image", "description": "第1張相", "type": 11, "required": True},
+            {"name": "image2", "description": "第2張相(可選)", "type": 11, "required": False},
+            {"name": "image3", "description": "第3張相(可選)", "type": 11, "required": False},
+            {"name": "text", "description": "補充說明(可選)", "type": 3, "required": False}
+        ]}
+    ]
+    r = requests.put(f"https://discord.com{app_id}/commands", headers={"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}, json=cmds)
+    return jsonify({"status": r.status_code, "resp": r.json()})
+
 @app.route("/interactions", methods=["POST"])
 def interactions():
-sig, ts, body = request.headers.get("X-Signature-Ed25519"), request.headers.get("X-Signature-Timestamp"), request.data.decode("utf-8")
-if not sig or not ts or not DISCORD_PUBLIC_KEY:
-return "Invalid", 401
-try:
-VerifyKey(bytes.fromhex(DISCORD_PUBLIC_KEY)).verify(f"{ts}{body}".encode(), bytes.fromhex(sig))
-except BadSignatureError:
-return "Bad sig", 401
-data = request.json
-if data.get("type") == 1:
-return jsonify({"type": 1})
-if data.get("type") == 2:
-threading.Thread(target=bg_discord, args=(data,), daemon=True).start()
-return jsonify({"type": 5})
-return jsonify({"type": 1})
-if name == "main":
-app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
+    sig, ts, body = request.headers.get("X-Signature-Ed25519"), request.headers.get("X-Signature-Timestamp"), request.data.decode("utf-8")
+    if not sig or not ts or not DISCORD_PUBLIC_KEY:
+        return "Invalid", 401
+    try:
+        VerifyKey(bytes.fromhex(DISCORD_PUBLIC_KEY)).verify(f"{ts}{body}".encode(), bytes.fromhex(sig))
+    except BadSignatureError:
+        return "Bad sig", 401
+    data = request.json
+    if data.get("type") == 1:
+        return jsonify({"type": 1})
+    if data.get("type") == 2:
+        threading.Thread(target=bg_discord, args=(data,), daemon=True).start()
+        return jsonify({"type": 5})
+    return jsonify({"type": 1})
 
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
