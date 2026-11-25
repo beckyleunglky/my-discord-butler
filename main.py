@@ -259,7 +259,7 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 6. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
 
 def call_ai(prompt_text, img_b64_list=None):
-    if if GEMINI_API_KEY and img_b64_list:
+    if GEMINI_API_KEY and img_b64_list:
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
