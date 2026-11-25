@@ -17,12 +17,12 @@ DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
-APP_PIN = os.environ.get("APP_PIN", "1234").strip()
+APP_PIN = os.environ.get("APP_PIN", "1234")
 
 app = Flask(__name__)
 WRITE_LOCK = threading.Lock()
-PENDING_STAGING = {}
-CHAT_HISTORY = {}
+PENDING_DRAFTS = {}
+CHAT_HISTORY = []
 
 DEFAULT_PAYMENTS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
 
@@ -39,8 +39,10 @@ def to_trad_text(text):
         res = res.replace(simp, trad)
     return res.replace("岁", "歲")
 
-def normalize_date_str(val):
-    s = str(val).strip()
+def normalize_date_str(raw_val):
+    s = str(raw_val).strip()
+    if not s:
+        return ""
     if "T" in s and s.endswith("Z"):
         try:
             dt_utc = datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -58,8 +60,7 @@ def parse_num(val_str):
     return float(m.group()) if m else 0.0
 
 def get_col(row, idx, default=""):
-    it = islice(row, idx, idx + 1)
-    val = next(it, default)
+    val = next(islice(row, idx, idx + 1), default)
     return str(val).strip() if val is not None else default
 
 def fetch_single_sheet(sheet_name):
@@ -70,9 +71,7 @@ def fetch_single_sheet(sheet_name):
             if isinstance(payload, list):
                 return sheet_name, payload
             if isinstance(payload, dict):
-                for k in ["values", "data", "rows", "records"]:
-                    if isinstance(payload.get(k), list):
-                        return sheet_name, payload[k]
+                return sheet_name, payload.get("values") or payload.get("data") or []
     except Exception as e:
         print(f"讀取 {sheet_name} 失敗: {e}")
     return sheet_name, []
@@ -83,7 +82,7 @@ def read_all_sheets_fast():
         results = executor.map(fetch_single_sheet, sheets)
     return dict(results)
 
-def get_dynamic_payment_methods(acc_rows):
+def get_all_payment_methods(acc_rows):
     methods = list(DEFAULT_PAYMENTS)
     for r in acc_rows:
         pm = get_col(r, 6)
@@ -101,11 +100,11 @@ def compute_all_stats(history_data, current_date):
     total_p, total_fe, total_kcal = 0.0, 0.0, 0.0
     today_foods = []
     for r in intake_rows:
-        d = normalize_date_str(get_col(r, 0))
-        if d == current_date:
+        if normalize_date_str(get_col(r, 0)) == current_date:
             food = get_col(r, 2)
             portion = get_col(r, 3)
-            today_foods.append(f"{food}({portion})")
+            if food:
+                today_foods.append(f"{food}({portion})")
             total_p += parse_num(get_col(r, 4))
             total_fe += parse_num(get_col(r, 5))
             total_kcal += parse_num(get_col(r, 6))
@@ -113,83 +112,84 @@ def compute_all_stats(history_data, current_date):
     weights = []
     today_med_items = []
     for r in med_rows:
-        d = normalize_date_str(get_col(r, 0))
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+            continue
         item = to_trad_text(get_col(r, 2))
-        val_str = to_trad_text(get_col(r, 3))
-        if d == current_date and item:
-            today_med_items.append(f"{item}:{val_str}")
+        val_raw = to_trad_text(get_col(r, 3))
+        if d_str == current_date and item:
+            today_med_items.append(f"{item}:{val_raw}")
         if item == "體重":
-            w = parse_num(val_str)
+            w = parse_num(val_raw)
             if w > 0:
-                weights.append((d, w))
+                weights.append((d_str, w))
 
     latest_weight = weights[-1][1] if weights else None
     target_p = round(latest_weight * 1.6, 1) if latest_weight else 100.0
-    rem_p = round(max(0.0, target_p - total_p), 1)
+    remain_p = round(max(0.0, target_p - total_p), 1)
 
-    today_spend, month_spend = 0.0, 0.0
-    cat_spend = {}
-    pay_spend = {}
-    stock_map = {}
+    today_spend = 0.0
+    month_spend = 0.0
+    cat_breakdown = {}
+    pay_breakdown = {}
+    inventory = {}
 
     for r in acc_rows:
-        d = normalize_date_str(get_col(r, 0))
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
             continue
-        cat = get_col(r, 1)
+        cat = get_col(r, 1) or "其他"
         item = get_col(r, 2)
         amt = parse_num(get_col(r, 5))
-        pm = get_col(r, 6)
-        stk = parse_num(get_col(r, 7))
+        pm = get_col(r, 6) or "未註明"
+        io_val = parse_num(get_col(r, 7))
 
-        if d == current_date:
+        if d_str == current_date:
             today_spend += amt
-        if d.startswith(current_month):
+        if d_str.startswith(current_month):
             month_spend += amt
-            if cat:
-                cat_spend[cat] = round(cat_spend.get(cat, 0.0) + amt, 1)
-            if pm and pm != "-":
-                pay_spend[pm] = round(pay_spend.get(pm, 0.0) + amt, 1)
-        if item and stk != 0:
-            stock_map[item] = int(round(stock_map.get(item, 0) + stk))
+            cat_breakdown[cat] = round(cat_breakdown.get(cat, 0.0) + amt, 1)
+            if amt > 0:
+                pay_breakdown[pm] = round(pay_breakdown.get(pm, 0.0) + amt, 1)
+        if item and io_val != 0:
+            inventory[item] = round(inventory.get(item, 0.0) + io_val, 1)
+
+    active_inventory = {k: (int(v) if v.is_integer() else v) for k, v in inventory.items() if v != 0}
 
     today_skin = []
     month_skin_days = set()
     for r in skin_rows:
-        d = normalize_date_str(get_col(r, 0))
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+        d_str = normalize_date_str(get_col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
             continue
-        ampm = get_col(r, 1)
-        prods = get_col(r, 2)
-        if d == current_date:
-            today_skin.append(f"{ampm}:{prods}")
-        if d.startswith(current_month):
-            month_skin_days.add(d)
+        if d_str == current_date:
+            today_skin.append(f"{get_col(r, 1)}:{get_col(r, 2)}")
+        if d_str.startswith(current_month):
+            month_skin_days.add(d_str)
 
     return {
         "intake": {
-            "今日已記錄食物": today_foods,
-            "今日累計蛋白質_g": round(total_p, 1),
-            "今日累計鐵質_mg": round(total_fe, 1),
-            "今日累計熱量_kcal": round(total_kcal, 1),
-            "最新體重_kg": latest_weight,
+            "今日食物": today_foods,
+            "已攝取蛋白質_g": round(total_p, 1),
+            "已攝取鐵質_mg": round(total_fe, 1),
+            "已攝取熱量_kcal": round(total_kcal, 1),
             "每日蛋白質目標_g": target_p,
-            "尚差蛋白質_g": rem_p
+            "尚差蛋白質_g": remain_p
         },
         "medical": {
             "最新體重_kg": latest_weight,
-            "今日已記錄指標": today_med_items
+            "今日已測指標": today_med_items
         },
         "accounting": {
             "今日開支": round(today_spend, 1),
             "本月開支": round(month_spend, 1),
-            "本月各類別開支": cat_spend,
-            "本月各付款方式開支": pay_spend,
-            "現有物品庫存結餘": stock_map
+            "本月各類別開支": cat_breakdown,
+            "本月各付款方式開支": pay_breakdown,
+            "現有庫存結餘": active_inventory
         },
         "skincare": {
-            "今日護膚紀錄": today_skin,
-            "本月護膚總天數": len(month_skin_days)
+            "今日護膚": today_skin,
+            "本月護膚天數": len(month_skin_days)
         }
     }
 
@@ -202,23 +202,22 @@ def write_to_sheet(sheet_name, rows):
             if sheet_name == "medical record":
                 _, latest_values = fetch_single_sheet("medical record")
                 for r in latest_values:
-                    d = normalize_date_str(get_col(r, 0))
-                    cat = to_trad_text(get_col(r, 1))
-                    item = to_trad_text(get_col(r, 2))
-                    if d and item:
-                        seen_keys.add(f"{d}|{cat}|{item}")
+                    d_norm = normalize_date_str(get_col(r, 0))
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", d_norm):
+                        key = f"{d_norm}|{to_trad_text(get_col(r, 1))}|{to_trad_text(get_col(r, 2))}"
+                        seen_keys.add(key)
 
             for row in rows:
                 if sheet_name == "medical record" and len(row) >= 4:
-                    d = normalize_date_str(get_col(row, 0))
+                    d_norm = normalize_date_str(get_col(row, 0))
                     trad_cat = to_trad_text(get_col(row, 1))
                     trad_item = to_trad_text(get_col(row, 2))
                     trad_val = to_trad_text(get_col(row, 3))
-                    key = f"{d}|{trad_cat}|{trad_item}"
+                    key = f"{d_norm}|{trad_cat}|{trad_item}"
                     if key in seen_keys:
                         continue
                     seen_keys.add(key)
-                    clean_rows.append([d, trad_cat, trad_item, trad_val])
+                    clean_rows.append([d_norm, trad_cat, trad_item, trad_val])
                 else:
                     clean_rows.append(row)
 
@@ -232,6 +231,59 @@ def write_to_sheet(sheet_name, rows):
             print(f"寫入 {sheet_name} 失敗: {e}")
             return False
 
+def build_record_prompt(payment_methods):
+    pm_str = "、".join(payment_methods)
+    return f"""
+你係我嘅「私人生活總管（極速錄入與預覽引擎）」。
+【說話風格（極重要）】
+極度精簡、直接了當！嚴禁講任何開場白、表情寒暄或點評廢話，亦嚴禁自動附帶任何底部統計 Summary。
+
+你必須嚴格輸出純 JSON 格式：
+{{
+  "intent": "record 或 chat",
+  "missing_fields": ["漏空的必填資料名稱，齊全則為空陣列 []"],
+  "writes": [
+    {{
+      "sheet": "intake 或 medical record 或 accounting 或 skincare",
+      "rows": [["欄位1", "欄位2", "..."]]
+    }}
+  ],
+  "preview_text": "齊料時用極簡條列式列出即將寫入的資料，結尾加：回覆 ok 確認入表"
+}}
+
+### 【判斷意圖】
+- 如果用戶只是問問題、查詢過往紀錄（例如「11月24日的消費」、「今日欠幾多蛋白質？」、「食乜好？」）或純粹傾計，將 "intent" 設為 "chat"（其餘留空）。
+- 如果用戶要新增紀錄（飲食、體重、開支、庫存、護膚）或上傳圖片，將 "intent" 設為 "record"，並嚴格按以下規則處理：
+
+### 【4 個分頁欄位與防漏空規則】
+1. **分頁 intake（7 欄）：** 日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量
+   - 只要用戶講出食物或飲品名，AI 必須自動補齊合理標準份量並自動估算蛋白質（如 10g）、鐵質（如 1.8mg）、熱量（如 120kcal），絕不可要求用戶填寫營養素！除非用戶完全無講食咗乜，否則 missing_fields 必為 []。
+
+2. **分頁 medical record（4 欄）：** 日期 | 類別 | 項目 | 數值
+   - 類別 填 磅重 或 驗血；項目 填繁體指標名；數值 填純數值連單位。多張長截圖自動去重。
+
+3. **分頁 accounting（8 欄）：** 日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫
+   - 消費類別 嚴格歸類為：食、衣、住、行、娛樂、教育、醫療與保健、個人護理（洗面乳、護膚品、日用品歸「個人護理」）。
+   - 數量 填純數字（預設 1）；單價 與 總金額 填純數字（純出庫填 0）；出/入庫 填帶正負號純數字（買入囤貨填 +數量，開新/用完填 -數量，即時消費填 0）。
+   - 付款方式 必須對應指定選項：{pm_str}（純出庫填 -）。
+   - **必填檢查：** 若是開支消費（非純出庫），必須有「項目」、「總金額」（香港港鐵車資若無寫銀碼可按成人八達通標準車費自動估算）及「付款方式」。若缺少「總金額」或「付款方式」，必須放入 missing_fields 並留空 writes！
+
+4. **分頁 skincare（5 欄）：** 日期 | 早/晚 | 使用產品 | 使用儀器mode | 皮膚狀況
+   - 必須有「早/晚」（若用戶未寫且無法由對話判斷，列入 missing_fields）及「使用產品」。使用儀器mode 無則填 無，皮膚狀況 無則填 -。
+
+### 【跨分頁連動】
+- 買食材／Supplement／護膚品並附金額與付款方式時，同時寫入對應分頁及 accounting（出/入庫 填 +數量）。
+- 講出「開咗新嘅【產品名】」或「用完【產品名】」時，同步寫入 accounting 一筆出庫（護膚品歸 個人護理、Supplement 歸 醫療與保健，數量 1，單價 與 總金額 0，付款方式 -，出/入庫 -1）。
+"""
+
+CHAT_SYSTEM_PROMPT = """
+你係我嘅貼身生活拍檔兼顧問，用自然、地道、輕鬆好傾嘅香港廣東話同我對話（就好似醒目貼心嘅朋友咁）。
+【對話原則】
+1. 絕對唔好講機械人式開場白，直接切入重點回答問題。
+2. 結合系統提供嘅「全表精準統計數據」與「歷史明細」精準回答查詢（例如查某一日嘅消費明細、分析飲食營養缺口、護膚配搭建議或庫存狀況），數字必須 100% 準確。
+3. 除非我主動問起統計，否則唔好喺每次對話結尾硬塞冰冷嘅數據報表。
+"""
+
 def extract_json_safely(raw_text):
     cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
     start = cleaned.find("{")
@@ -240,255 +292,208 @@ def extract_json_safely(raw_text):
         return json.loads(cleaned[start:end+1])
     raise Exception("AI 未回傳有效 JSON 格式")
 
-def build_record_prompt(payment_methods):
-    pm_list_str = "、".join(payment_methods)
-    return f"""
-你係一個「極度精簡、零廢話」嘅資料錄入員。
-【嚴格規則】
-1. 絕對唔准講任何開場白、點評或結尾廢話，只報缺失提醒、預覽內容或確認結果！
-2. 絕對唔准喺回覆底部自動加任何統計 Summary（除非用戶主動問統計）。
-3. **【入表前漏空檢查 ＋ 預覽確認機制（極重要！）】**
-   - 收到新紀錄時，必須先檢查該分頁嘅必填資料是否齊全：
-     - **intake（7 欄：日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量）：** 用戶只要講出食物名（就算無寫「1碗」、「1杯」或無寫營養素），你都要自動按常見港式標準份量（預設 1 份 / 1 碗 / 1 杯）及常識估算蛋白質（如 `28g`）、鐵質（如 `2.5mg`）、熱量（如 `520kcal`）幫佢填齊！**絕對唔准叫用戶自己填蛋白質、鐵質或熱量！** 只有當連食物名都睇唔出時先問。
-     - **medical record（4 欄：日期 | 類別 | 項目 | 數值）：** 收到輕牛截圖、驗血報告或體重數據即屬齊料；所有指標轉繁體中文並嚴格同日去重。
-     - **accounting（8 欄：日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫）：**
-       - 若用戶無講「總金額」（除港鐵已知成人八達通車費外）或無講「付款方式」，必須設 `"status": "missing"` 並簡短提醒漏空邊項，例如：「缺少 付款方式（可選：{pm_list_str}），請補充」。
-       - 消費類別嚴格歸類：`食`、`衣`、`住`、`行`、`娛樂`、`教育`、`醫療與保健`、`個人護理`。
-       - 付款方式優先匹配：`{pm_list_str}`。
-       - 出/入庫填帶正負號純數字：入庫填 `+數量`（如 `+3`）；出庫填 `-數量`（如 `-1`）；即時消費填 `0`。
-     - **skincare（5 欄：日期 | 早/晚 | 使用產品 | 使用儀器mode | 皮膚狀況）：** 12:00前自動預設 `早`、12:00後預設 `晚`，儀器無則 `無`，皮膚狀況無則 `-`，齊料即出預覽。
-   - 只要資料齊全（含 AI 自動估算營養後齊全），**必須先設 `"status": "preview"`**，唔准直接入表！喺 `"reply"` 用極簡清單列出即將寫入嘅所有欄位內容，最尾加上一句：`回覆 ok 確認入表`。
-
-你必須嚴格輸出純 JSON 格式（唔好加 markdown ```json 標記）：
-{{
-  "intent": "record 或 chat",
-  "status": "missing 或 preview 或 chat",
-  "writes": [
-    {{
-      "sheet": "intake 或 medical record 或 accounting 或 skincare",
-      "rows": [
-        ["欄位1", "欄位2", "..."]
-      ]
-    }}
-  ],
-  "reply": "極簡提示或完整預覽清單"
-}}
-"""
-
-CHAT_SYSTEM_PROMPT = """
-你係我嘅貼身生活總管拍檔，語氣自然、地道廣東話、聰明好傾又有洞察力（好似朋友兼私人顧問咁傾計）。
-【對話規則】
-1. 結合系統提供嘅 4 大分頁真實統計數據與歷史紀錄回答問題，直接了當、有溫度、唔好講官腔套話，亦唔好每次強行喺最底加冷冰冰嘅格式 Summary。
-2. 回答飲食、體重、理財或護膚建議時，要具體貼地（例如結合香港常見食物或佢現有護膚品庫存畀實用建議）。
-3. 直接輸出自然對話文字即可（唔需要 JSON 格式）。
-"""
-
-def call_gemini_text_or_vision(system_text, user_text, valid_image_urls=None, expect_json=False):
+def get_active_gemini_models():
+    # 優先使用官方永久指向最新現役版本的別名，完全不寫死過期舊版本號
+    aliases = ["models/gemini-flash-latest", "models/gemini-pro-latest"]
     if not GEMINI_API_KEY:
-        raise Exception("未設定 GEMINI_API_KEY")
-
-    candidate_models = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.8-flash"]
+        return aliases
     try:
-        m_res = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", timeout=8)
-        if m_res.status_code == 200:
-            dynamic_flash = [
-                m["name"].replace("models/", "") for m in m_res.json().get("models", [])
-                if "generateContent" in m.get("supportedGenerationMethods", [])
-                and "flash" in m["name"]
-                and "lite" not in m["name"]
-                and "2.0" not in m["name"]
-                and "1.5" not in m["name"]
-            ]
-            if dynamic_flash:
-                candidate_models = list(dict.fromkeys(dynamic_flash + candidate_models))
+        res = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", timeout=8)
+        if res.status_code == 200:
+            dynamic_models = []
+            for m in res.json().get("models", []):
+                name = m.get("name", "")
+                methods = m.get("supportedGenerationMethods", [])
+                if "generateContent" in methods and "gemini" in name:
+                    if not any(old in name for old in ["1.0", "1.5", "2.0", "2.5-pro", "2.5-flash-lite", "vision", "embedding"]):
+                        if name not in aliases:
+                            dynamic_models.append(name)
+            return aliases + dynamic_models
     except Exception:
         pass
+    return aliases
 
-    parts = [{"text": system_text + "\n\n" + user_text}]
-    if valid_image_urls:
-        for item in valid_image_urls:
-            if item.startswith("data:"):
-                header, b64_data = item.split(",", 1)
-                mime = header.split(";")[0].replace("data:", "")
-                parts.append({"inline_data": {"mime_type": mime, "data": b64_data}})
-            else:
-                img_res = requests.get(item, timeout=15)
-                mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
-                b64 = base64.b64encode(img_res.content).decode("utf-8")
-                parts.append({"inline_data": {"mime_type": mime, "data": b64}})
+def call_gemini_text_or_vision(sys_prompt, user_prompt, image_blobs=None):
+    if not GEMINI_API_KEY:
+        raise Exception("未設定 GEMINI_API_KEY")
+    parts = [{"text": sys_prompt + "\n\n" + user_prompt}]
+    if image_blobs:
+        for mime, b64 in image_blobs:
+            parts.append({"inline_data": {"mime_type": mime, "data": b64}})
 
-    gen_config = {"temperature": 0.2 if expect_json else 0.7}
-    if expect_json:
-        gen_config["responseMimeType"] = "application/json"
-
+    models_to_try = get_active_gemini_models()
     last_err = ""
-    for model_name in candidate_models:
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
-        res = requests.post(
-            endpoint,
-            json={"contents": [{"parts": parts}], "generationConfig": gen_config},
-            timeout=30
-        )
+    for model_path in models_to_try:
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:generateContent?key={GEMINI_API_KEY}"
+        res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=30)
         if res.status_code == 200:
-            text_out = res.json()["candidates"][0]["content"]["parts"][0]["text"]
-            return extract_json_safely(text_out) if expect_json else text_out.strip()
-        last_err = f"({res.status_code}) {res.text[:160]}"
+            candidates = res.json().get("candidates", [])
+            if candidates:
+                return candidates[0]["content"]["parts"][0]["text"].strip()
+        last_err = f"({res.status_code}) {res.text[:250]}"
+    raise Exception(f"Gemini 暫時無法連線: {last_err}")
 
-    raise Exception(f"Gemini 模型暫時繁忙: {last_err}")
-
-def call_groq_record_or_chat(system_text, user_text, valid_image_urls=None, expect_json=True):
+def call_groq_chat_fallback(sys_prompt, user_prompt):
     if not GROQ_API_KEY:
         raise Exception("未設定 GROQ_API_KEY")
-
-    headers = {
-        "Authorization": f"Bearer {GROQ_API_KEY}",
-        "Content-Type": "application/json"
-    }
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
     base_url = "https://api.groq.com/openai/v1"
-
-    if valid_image_urls:
-        candidates = ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"]
-        user_content = [{"type": "text", "text": user_text}]
-        for url in valid_image_urls:
-            user_content.append({"type": "image_url", "image_url": {"url": url}})
-    else:
-        candidates = ["llama-3.3-70b-versatile", "meta-llama/llama-4-maverick-17b-128e-instruct"]
-        user_content = user_text
-
+    models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
+    avail = [
+        m["id"] for m in models_res.json().get("data", [])
+        if not any(b in m["id"] for b in ["whisper", "guard", "tts", "safeguard", "orpheus", "compound"])
+    ]
+    preferred = [m for m in avail if any(k in m for k in ["70b", "maverick", "scout", "8b"])] + avail
     last_err = ""
-    for model_name in candidates:
+    for m_id in preferred:
         payload = {
-            "model": model_name,
+            "model": m_id,
             "messages": [
-                {"role": "system", "content": system_text},
-                {"role": "user", "content": user_content}
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt}
             ],
-            "temperature": 0.1 if expect_json else 0.7,
-            "max_tokens": 2048
+            "temperature": 0.4,
+            "max_tokens": 1500
         }
-        if expect_json and not valid_image_urls:
-            payload["response_format"] = {"type": "json_object"}
-
         res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=25)
         if res.status_code == 200:
-            raw_text = res.json()["choices"][0]["message"]["content"]
-            try:
-                return extract_json_safely(raw_text) if expect_json else raw_text.strip()
-            except Exception:
-                last_err = f"{model_name} JSON 格式異常"
-                continue
-        last_err = f"({res.status_code}) {res.text[:160]}"
+            return res.json()["choices"][0]["message"]["content"].strip()
+        last_err = f"({res.status_code}) {res.text[:200]}"
+    raise Exception(f"備援模型繁忙: {last_err}")
 
-    raise Exception(last_err)
+def call_record_ai(sys_prompt, user_prompt, image_blobs=None):
+    if GROQ_API_KEY:
+        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+        base_url = "https://api.groq.com/openai/v1"
+        try:
+            models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
+            avail = [
+                m["id"] for m in models_res.json().get("data", [])
+                if not any(b in m["id"] for b in ["whisper", "guard", "tts", "safeguard", "orpheus", "compound"])
+            ]
+            if image_blobs:
+                user_content = [{"type": "text", "text": user_prompt}]
+                for mime, b64 in image_blobs:
+                    user_content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+                candidates = [m for m in avail if any(k in m for k in ["scout", "maverick", "vision", "llama-4", "vl"])] + avail
+            else:
+                user_content = user_prompt
+                candidates = [m for m in avail if any(k in m for k in ["70b", "maverick", "scout", "8b"])] + avail
 
-def is_chat_intent(user_text, valid_image_urls):
-    if valid_image_urls:
-        return False
-    t = user_text.strip()
-    if any(k in t for k in ["?", "？", "點算", "點樣", "好唔好", "建議", "推薦", "點解", "邊隻", "邊款", "傾下", "今日欠", "仲差", "洗咗", "用咗幾多", "剩返", "幾多日", "食咗未", "有無食"]):
-        if not any(w in t for w in ["買咗", "食咗", "飲咗", "用咗", "開咗", "車資", "地鐵", "巴士", "的士", "Uber", "早餐", "午餐", "晚餐", "下午茶", "宵夜"]):
-            return True
-    return False
+            for m_id in candidates:
+                payload = {
+                    "model": m_id,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_content}
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.1,
+                    "max_tokens": 2048
+                }
+                res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
+                if res.status_code == 200:
+                    raw_text = res.json()["choices"][0]["message"]["content"]
+                    try:
+                        return extract_json_safely(raw_text)
+                    except Exception:
+                        continue
+        except Exception as e:
+            print(f"Groq 錄入切換備援: {e}")
 
-def process_user_message(session_key, user_text, valid_image_urls):
-    hk_tz = pytz.timezone('Asia/Hong_Kong')
+    raw_gemini = call_gemini_text_or_vision(sys_prompt, user_prompt, image_blobs)
+    return extract_json_safely(raw_gemini)
+
+def process_user_message(session_id, user_text, image_blobs=None):
+    hk_tz = pytz.timezone("Asia/Hong_Kong")
     now_hk = datetime.now(hk_tz)
     current_date = now_hk.strftime("%Y-%m-%d")
     current_time = now_hk.strftime("%H:%M")
+
     clean_cmd = user_text.strip().lower()
+    draft = PENDING_DRAFTS.get(session_id)
 
-    if clean_cmd in ["ok", "確認", "confirm", "yes", "好", "入表", "確定"]:
-        staged = PENDING_STAGING.pop(session_key, None)
-        if not staged:
-            return "目前無待確認嘅紀錄。"
+    if draft and clean_cmd in ["ok", "確認", "确认", "yes", "y", "好", "入表", "確認入表"]:
         write_failed = False
-        for job in staged.get("writes", []):
-            sheet = job.get("sheet")
-            rows = job.get("rows", [])
-            if sheet and rows:
-                if not write_to_sheet(sheet, rows):
+        for job in draft.get("writes", []):
+            if job.get("sheet") and job.get("rows"):
+                if not write_to_sheet(job["sheet"], job["rows"]):
                     write_failed = True
-        return "⚠️ Google Sheets 寫入時發生連線異常，請稍後再試。" if write_failed else "✅ 已正式入表！"
+        del PENDING_DRAFTS[session_id]
+        return "⚠️ 寫入 Google Sheets 失敗，請稍後再試" if write_failed else "✅ 已正式寫入 Google Sheets"
 
-    if clean_cmd in ["取消", "cancel", "no", "唔要", "算了"]:
-        if PENDING_STAGING.pop(session_key, None):
-            return "🗑️ 已取消該筆待確認紀錄。"
-        return "目前無待取消嘅紀錄。"
+    if draft and clean_cmd in ["cancel", "取消", "算了", "唔入", "del", "刪除"]:
+        del PENDING_DRAFTS[session_id]
+        return "🗑️ 已取消該筆待確認紀錄"
 
     history_data = read_all_sheets_fast()
     all_stats = compute_all_stats(history_data, current_date)
-    payment_methods = get_dynamic_payment_methods(history_data.get("accounting", []))
-    trimmed_history = {k: (v[-25:] if len(v) > 25 else v) for k, v in history_data.items()}
+    payment_methods = get_all_payment_methods(history_data.get("accounting", []))
+    trimmed_history = {k: ([v[0]] + v[-35:] if len(v) > 36 else v) for k, v in history_data.items()}
 
-    prev_pending = PENDING_STAGING.get(session_key)
-    prev_context = f"\n【上一輪未完成／待確認紀錄（若用戶正在補充資料或修改欄位，請合併並輸出最新完整預覽）】\n{json.dumps(prev_pending, ensure_ascii=False)}\n" if prev_pending else ""
+    combined_input = user_text
+    if draft:
+        combined_input = f"【用戶針對上一筆待確認預覽的補充或修改】\n上一筆預覽：{draft.get('preview_text')}\n用戶補充/修改：{user_text}"
 
-    if is_chat_intent(user_text, valid_image_urls):
-        past_msgs = CHAT_HISTORY.get(session_key, [])[-6:]
-        chat_prompt = f"""
-【香港真實時間】{current_date} {current_time}
-【4 大分頁實時精準統計】
-{json.dumps(all_stats, ensure_ascii=False)}
-【最近紀錄參考】
+    record_sys = build_record_prompt(payment_methods)
+    record_prompt = f"""
+【系統真實香港時間 (UTC+8)】
+今日日期：{current_date}
+當前時間：{current_time}
+
+【各分頁現有歷史數據參考】
 {json.dumps(trimmed_history, ensure_ascii=False)}
-【近期對話】
-{json.dumps(past_msgs, ensure_ascii=False)}
 
-用戶訊息：{user_text}
+【用戶輸入】
+{combined_input if combined_input else "（用戶上傳了相片，請自動識別並歸類）"}
+"""
+    parsed = call_record_ai(record_sys, record_prompt, image_blobs)
+
+    if parsed.get("intent") == "chat" and not image_blobs and not draft:
+        recent_chat = "\n".join(CHAT_HISTORY[-6:])
+        chat_prompt = f"""
+【系統真實香港時間 (UTC+8)】
+今日日期：{current_date}（當前時間：{current_time}）
+
+【4 大分頁即時統計摘要】
+{json.dumps(all_stats, ensure_ascii=False)}
+
+【各分頁完整歷史紀錄（可精準查詢任何日期明細）】
+{json.dumps(history_data, ensure_ascii=False)}
+
+【最近對話記憶】
+{recent_chat}
+
+【用戶最新訊息】
+{user_text}
 """
         try:
-            if GEMINI_API_KEY:
-                reply = call_gemini_text_or_vision(CHAT_SYSTEM_PROMPT, chat_prompt, expect_json=False)
-            else:
-                reply = call_groq_record_or_chat(CHAT_SYSTEM_PROMPT, chat_prompt, expect_json=False)
+            reply = call_gemini_text_or_vision(CHAT_SYSTEM_PROMPT, chat_prompt)
         except Exception:
-            reply = call_groq_record_or_chat(CHAT_SYSTEM_PROMPT, chat_prompt, expect_json=False)
+            reply = call_groq_chat_fallback(CHAT_SYSTEM_PROMPT, chat_prompt)
 
-        CHAT_HISTORY.setdefault(session_key, []).extend([
-            {"role": "user", "content": user_text},
-            {"role": "assistant", "content": reply}
-        ])
+        CHAT_HISTORY.append(f"用戶：{user_text}")
+        CHAT_HISTORY.append(f"助手：{reply}")
         return reply
 
-    rec_sys = build_record_prompt(payment_methods)
-    rec_prompt = f"""
-【香港真實時間】{current_date} {current_time}
-【4 大分頁實時精準統計】
-{json.dumps(all_stats, ensure_ascii=False)}
-【最近紀錄參考】
-{json.dumps(trimmed_history, ensure_ascii=False)}
-{prev_context}
-用戶最新輸入：{user_text if user_text else "（用戶上傳了相片，請自動識別並生成預覽）"}
-"""
-    try:
-        result = call_groq_record_or_chat(rec_sys, rec_prompt, valid_image_urls, expect_json=True)
-    except Exception:
-        if GEMINI_API_KEY:
-            result = call_gemini_text_or_vision(rec_sys, rec_prompt, valid_image_urls, expect_json=True)
-        else:
-            raise
+    missing = parsed.get("missing_fields", [])
+    writes = parsed.get("writes", [])
+    preview = parsed.get("preview_text", "").strip()
 
-    intent = result.get("intent", "record")
-    status = result.get("status", "preview")
-    writes = result.get("writes", [])
-    reply_text = result.get("reply", "")
-
-    if intent == "chat" and not writes:
-        if GEMINI_API_KEY:
-            try:
-                return call_gemini_text_or_vision(CHAT_SYSTEM_PROMPT, rec_prompt, expect_json=False)
-            except Exception:
-                pass
-        return reply_text
+    if missing:
+        PENDING_DRAFTS[session_id] = {"writes": writes, "preview_text": preview or combined_input}
+        return f"⚠️ 缺少 {'、'.join(missing)}，請補充"
 
     if writes:
-        PENDING_STAGING[session_key] = {"status": status, "writes": writes}
-    return reply_text
+        PENDING_DRAFTS[session_id] = {"writes": writes, "preview_text": preview}
+        return preview if preview else "資料已備妥，回覆 ok 確認入表"
+
+    return parsed.get("preview_text") or "未能識別可寫入的紀錄，請再說明"
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
     token = interaction_data.get("token")
-    user_id = interaction_data.get("member", {}).get("user", {}).get("id") or interaction_data.get("user", {}).get("id") or "default_user"
+    user_id = interaction_data.get("member", {}).get("user", {}).get("id") or interaction_data.get("user", {}).get("id") or "default"
     followup_url = f"https://discord.com/api/v10/webhooks/{app_id}/{token}"
 
     data = interaction_data.get("data", {})
@@ -496,7 +501,7 @@ def handle_slash_command_bg(interaction_data):
     resolved_attachments = data.get("resolved", {}).get("attachments", {})
 
     user_text = ""
-    valid_image_urls = []
+    image_blobs = []
 
     for opt in options:
         if opt.get("name") == "text":
@@ -505,10 +510,16 @@ def handle_slash_command_bg(interaction_data):
             att_id = opt.get("value")
             att_info = resolved_attachments.get(att_id, {})
             if att_info.get("url"):
-                valid_image_urls.append(att_info["url"])
+                try:
+                    img_res = requests.get(att_info["url"], timeout=15)
+                    mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
+                    b64 = base64.b64encode(img_res.content).decode("utf-8")
+                    image_blobs.append((mime, b64))
+                except Exception as e:
+                    print(f"下載圖片失敗: {e}")
 
     try:
-        reply_text = process_user_message(f"discord_{user_id}", user_text, valid_image_urls)
+        reply_text = process_user_message(f"discord_{user_id}", user_text, image_blobs)
         header = f"> {user_text}\n" if user_text else ""
         requests.post(followup_url, json={"content": (header + reply_text)[:1950]})
     except Exception as e:
@@ -525,129 +536,131 @@ WEBAPP_HTML = """
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>PersonalButler</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  body { background: #0f172a; color: #f8fafc; height: 100dvh; display: flex; flex-direction: column; }
-  #pin-screen { position: fixed; inset: 0; background: #0f172a; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; padding: 24px; }
-  #pin-screen h2 { margin-bottom: 16px; font-size: 22px; }
-  #pin-input { background: #1e293b; border: 1px solid #334155; color: #fff; font-size: 24px; text-align: center; padding: 12px; border-radius: 12px; width: 200px; letter-spacing: 6px; margin-bottom: 16px; }
-  .btn-primary { background: #3b82f6; color: #fff; border: none; padding: 12px 28px; border-radius: 12px; font-size: 16px; font-weight: 600; cursor: pointer; }
-  header { background: #1e293b; padding: 14px 16px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
-  header h1 { font-size: 18px; font-weight: 700; }
-  .stats-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 10px 12px; background: #1e293b; border-bottom: 1px solid #334155; }
-  .stat-card { background: #0f172a; padding: 8px; border-radius: 10px; text-align: center; border: 1px solid #334155; }
-  .stat-label { font-size: 11px; color: #94a3b8; }
-  .stat-val { font-size: 15px; font-weight: 700; color: #38bdf8; margin-top: 2px; }
-  #chat-box { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-  .msg { max-width: 85%; padding: 12px 14px; border-radius: 16px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; }
+  .header { background: #1e293b; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; }
+  .header h1 { margin: 0; font-size: 18px; color: #38bdf8; }
+  .dashboard { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 10px 12px; background: #1e293b; border-bottom: 1px solid #334155; }
+  .card { background: #0f172a; padding: 10px 8px; border-radius: 10px; text-align: center; border: 1px solid #334155; }
+  .card .label { font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
+  .card .val { font-size: 15px; font-weight: 700; color: #f8fafc; }
+  .chat-box { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
   .msg.user { align-self: flex-end; background: #2563eb; color: #fff; border-bottom-right-radius: 4px; }
-  .msg.bot { align-self: flex-start; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-bottom-left-radius: 4px; }
-  .quick-bar { display: flex; gap: 8px; padding: 8px 12px; overflow-x: auto; background: #0f172a; }
-  .q-btn { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; padding: 6px 12px; border-radius: 20px; font-size: 13px; white-space: nowrap; cursor: pointer; }
-  .input-area { background: #1e293b; padding: 10px 12px; border-top: 1px solid #334155; display: flex; gap: 8px; align-items: center; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
-  #text-input { flex: 1; background: #0f172a; border: 1px solid #334155; color: #fff; padding: 10px 14px; border-radius: 20px; font-size: 15px; outline: none; }
-  .icon-btn { background: #334155; color: #fff; border: none; width: 40px; height: 40px; border-radius: 50%; font-size: 18px; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .send-btn { background: #3b82f6; }
-  #preview-strip { display: none; padding: 6px 12px; background: #1e293b; gap: 8px; align-items: center; font-size: 13px; color: #38bdf8; }
+  .msg.bot { align-self: flex-start; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-bottom-left-radius: 4px; }
+  .quick-bar { display: flex; gap: 6px; padding: 8px 12px; overflow-x: auto; background: #0f172a; border-top: 1px solid #1e293b; }
+  .q-btn { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 16px; padding: 6px 12px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  .q-btn:active { background: #334155; }
+  .input-area { background: #1e293b; padding: 10px 12px; display: flex; gap: 8px; align-items: center; border-top: 1px solid #334155; }
+  .input-area input[type="text"] { flex: 1; background: #0f172a; border: 1px solid #334155; color: #fff; padding: 10px 12px; border-radius: 20px; font-size: 15px; outline: none; }
+  .icon-btn { background: #334155; color: #fff; border: none; border-radius: 50%; width: 40px; height: 40px; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .send-btn { background: #38bdf8; color: #0f172a; font-weight: bold; }
+  .preview-imgs { display: flex; gap: 6px; padding: 6px 12px; background: #1e293b; }
+  .preview-imgs img { height: 48px; border-radius: 6px; border: 1px solid #38bdf8; }
+  #login-screen { position: fixed; inset: 0; background: #0f172a; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 99; padding: 20px; }
+  #login-screen input { padding: 12px; font-size: 18px; text-align: center; border-radius: 10px; border: 1px solid #334155; background: #1e293b; color: #fff; margin: 14px 0; width: 200px; }
+  #login-screen button { padding: 10px 28px; font-size: 16px; border-radius: 10px; border: none; background: #38bdf8; color: #0f172a; font-weight: bold; cursor: pointer; }
 </style>
 </head>
 <body>
-<div id="pin-screen">
-  <h2>🔐 PersonalButler</h2>
-  <input type="password" id="pin-input" inputmode="numeric" placeholder="••••" maxlength="12">
-  <button class="btn-primary" onclick="unlock()">解鎖進入</button>
+
+<div id="login-screen">
+  <h2 style="color:#38bdf8;margin:0;">🤖 PersonalButler</h2>
+  <p style="color:#94a3b8;font-size:13px;">請輸入專屬 PIN 密碼</p>
+  <input type="password" id="pin-input" placeholder="PIN 碼" inputmode="numeric">
+  <button onclick="login()">進入總管</button>
 </div>
 
-<header>
+<div class="header">
   <h1>🤖 PersonalButler</h1>
-  <button onclick="loadStats()" style="background:none;border:none;color:#38bdf8;font-size:13px;cursor:pointer;">🔄 刷新</button>
-</header>
-
-<div class="stats-bar">
-  <div class="stat-card"><div class="stat-label">尚差蛋白質</div><div class="stat-val" id="st-protein">-- g</div></div>
-  <div class="stat-card"><div class="stat-label">今日開支</div><div class="stat-val" id="st-today">$--</div></div>
-  <div class="stat-card"><div class="stat-label">本月開支</div><div class="stat-val" id="st-month">$--</div></div>
+  <button class="q-btn" onclick="loadStats()">🔄 刷新</button>
 </div>
 
-<div id="chat-box">
+<div class="dashboard">
+  <div class="card"><div class="label">尚差蛋白質</div><div class="val" id="stat-p">-- g</div></div>
+  <div class="card"><div class="label">今日開支</div><div class="val" id="stat-today">$--</div></div>
+  <div class="card"><div class="label">本月開支</div><div class="val" id="stat-month">$--</div></div>
+</div>
+
+<div class="chat-box" id="chat-box">
   <div class="msg bot">👋 隨時直接打字或按 📷 上傳最多 3 張相片！記帳會先預覽，覆 ok 先正式入表。</div>
 </div>
+
+<div class="preview-imgs" id="img-preview" style="display:none;"></div>
 
 <div class="quick-bar">
   <button class="q-btn" onclick="quickSend('ok')">✅ ok 確認入表</button>
   <button class="q-btn" onclick="quickSend('取消')">🗑️ 取消</button>
   <button class="q-btn" onclick="quickSend('今日欠幾多蛋白質？')">🥩 蛋白質缺口</button>
-  <button class="q-btn" onclick="quickSend('我仲剩返幾多庫存？')">📦 查庫存</button>
+  <button class="q-btn" onclick="quickSend('現有庫存結餘係幾多？')">📦 查庫存</button>
 </div>
-
-<div id="preview-strip"><span id="img-count"></span><button onclick="clearImgs()" style="background:none;border:none;color:#f87171;margin-left:auto;cursor:pointer;">清除相片</button></div>
 
 <div class="input-area">
   <input type="file" id="file-input" accept="image/*" multiple style="display:none" onchange="handleFiles(this.files)">
   <button class="icon-btn" onclick="document.getElementById('file-input').click()">📷</button>
-  <input type="text" id="text-input" placeholder="打字記帳、飲食或傾計..." onkeypress="if(event.key==='Enter') sendMsg()">
+  <input type="text" id="msg-input" placeholder="輸入記帳、飲食或問題..." onkeypress="if(event.key==='Enter') sendMsg()">
   <button class="icon-btn send-btn" onclick="sendMsg()">➤</button>
 </div>
 
 <script>
-let pin = localStorage.getItem('pb_pin') || '';
+let savedPin = localStorage.getItem("butler_pin") || "";
 let selectedImages = [];
 
-if (pin) { verifyPin(pin, true); }
-
-function unlock() {
-  const val = document.getElementById('pin-input').value.trim();
-  if (val) verifyPin(val, false);
+if (savedPin) {
+  document.getElementById("login-screen").style.display = "none";
+  loadStats();
 }
 
-async function verifyPin(p, silent) {
-  const res = await fetch('/api/stats', { headers: { 'X-App-Pin': p } });
-  if (res.ok) {
-    pin = p;
-    localStorage.setItem('pb_pin', p);
-    document.getElementById('pin-screen').style.display = 'none';
-    const data = await res.json();
-    updateStatsUI(data);
-  } else if (!silent) {
-    alert('密碼錯誤');
-  }
-}
-
-function updateStatsUI(data) {
-  if (!data || !data.intake) return;
-  document.getElementById('st-protein').innerText = data.intake['尚差蛋白質_g'] + ' g';
-  document.getElementById('st-today').innerText = '$' + data.accounting['今日開支'];
-  document.getElementById('st-month').innerText = '$' + data.accounting['本月開支'];
+function login() {
+  const pin = document.getElementById("pin-input").value.trim();
+  if (!pin) return;
+  localStorage.setItem("butler_pin", pin);
+  savedPin = pin;
+  document.getElementById("login-screen").style.display = "none";
+  loadStats();
 }
 
 async function loadStats() {
-  const res = await fetch('/api/stats', { headers: { 'X-App-Pin': pin } });
-  if (res.ok) updateStatsUI(await res.json());
+  try {
+    const res = await fetch("/api/stats", { headers: { "X-App-Pin": savedPin } });
+    if (res.status === 401) {
+      localStorage.removeItem("butler_pin");
+      location.reload();
+      return;
+    }
+    const data = await res.json();
+    document.getElementById("stat-p").innerText = data.intake["尚差蛋白質_g"] + " g";
+    document.getElementById("stat-today").innerText = "$" + data.accounting["今日開支"];
+    document.getElementById("stat-month").innerText = "$" + data.accounting["本月開支"];
+  } catch (e) {}
 }
 
 function handleFiles(files) {
   selectedImages = [];
+  const prev = document.getElementById("img-preview");
+  prev.innerHTML = "";
   const list = Array.from(files).slice(0, 3);
+  if (!list.length) { prev.style.display = "none"; return; }
+  prev.style.display = "flex";
   list.forEach(file => {
     const reader = new FileReader();
     reader.onload = e => {
-      selectedImages.push(e.target.result);
-      document.getElementById('preview-strip').style.display = 'flex';
-      document.getElementById('img-count').innerText = `📎 已選 ${selectedImages.length} 張相片`;
+      const dataUrl = e.target.result;
+      const parts = dataUrl.split(",");
+      const mime = parts[0].match(/:(.*?);/)[1];
+      selectedImages.push({ mime: mime, b64: parts[1] });
+      const img = document.createElement("img");
+      img.src = dataUrl;
+      prev.appendChild(img);
     };
     reader.readAsDataURL(file);
   });
 }
 
-function clearImgs() {
-  selectedImages = [];
-  document.getElementById('file-input').value = '';
-  document.getElementById('preview-strip').style.display = 'none';
-}
-
 function appendMsg(text, cls) {
-  const box = document.getElementById('chat-box');
-  const div = document.createElement('div');
-  div.className = 'msg ' + cls;
+  const box = document.getElementById("chat-box");
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
   div.innerText = text;
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
@@ -655,32 +668,39 @@ function appendMsg(text, cls) {
 }
 
 function quickSend(txt) {
-  document.getElementById('text-input').value = txt;
+  document.getElementById("msg-input").value = txt;
   sendMsg();
 }
 
 async function sendMsg() {
-  const input = document.getElementById('text-input');
-  const txt = input.value.trim();
-  if (!txt && selectedImages.length === 0) return;
+  const input = document.getElementById("msg-input");
+  const text = input.value.trim();
+  if (!text && !selectedImages.length) return;
 
-  appendMsg(txt || `[傳送了 ${selectedImages.length} 張相片]`, 'user');
-  input.value = '';
+  appendMsg(text || `[傳送了 ${selectedImages.length} 張相片]`, "user");
+  input.value = "";
   const imgsToSend = [...selectedImages];
-  clearImgs();
+  selectedImages = [];
+  document.getElementById("img-preview").style.display = "none";
+  document.getElementById("file-input").value = "";
 
-  const loadingDiv = appendMsg('⏳ 處理中...', 'bot');
+  const loadingDiv = appendMsg("⏳ 處理中...", "bot");
   try {
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-App-Pin': pin },
-      body: JSON.stringify({ text: txt, images: imgsToSend })
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-App-Pin": savedPin },
+      body: JSON.stringify({ text: text, images: imgsToSend })
     });
+    if (res.status === 401) {
+      localStorage.removeItem("butler_pin");
+      location.reload();
+      return;
+    }
     const data = await res.json();
-    loadingDiv.innerText = data.reply || '⚠️ 無回應';
-    if (txt.toLowerCase() === 'ok' || txt === '確認') loadStats();
+    loadingDiv.innerText = data.reply || "完成";
+    loadStats();
   } catch (e) {
-    loadingDiv.innerText = '⚠️ 網路連線異常';
+    loadingDiv.innerText = "⚠️ 連線超時，請重試";
   }
 }
 </script>
@@ -688,38 +708,39 @@ async function sendMsg() {
 </html>
 """
 
-@app.route('/')
+@app.route("/")
 def home():
-    return "Personal Butler Discord & WebApp API is Online!", 200
+    return "Personal Butler API & WebApp is Online!", 200
 
-@app.route('/app')
+@app.route("/app")
 def webapp():
     return render_template_string(WEBAPP_HTML)
 
-@app.route('/api/stats')
+@app.route("/api/stats")
 def api_stats():
     if request.headers.get("X-App-Pin") != APP_PIN:
         return jsonify({"error": "Unauthorized"}), 401
-    hk_tz = pytz.timezone('Asia/Hong_Kong')
+    hk_tz = pytz.timezone("Asia/Hong_Kong")
     current_date = datetime.now(hk_tz).strftime("%Y-%m-%d")
     history_data = read_all_sheets_fast()
     return jsonify(compute_all_stats(history_data, current_date))
 
-@app.route('/api/chat', methods=['POST'])
+@app.route("/api/chat", methods=["POST"])
 def api_chat():
     if request.headers.get("X-App-Pin") != APP_PIN:
         return jsonify({"error": "Unauthorized"}), 401
     body = request.json or {}
     user_text = str(body.get("text", "")).strip()
-    images = body.get("images", [])
+    imgs = body.get("images", [])
+    image_blobs = [(i.get("mime", "image/jpeg"), i.get("b64", "")) for i in imgs if i.get("b64")]
     try:
-        reply = process_user_message("webapp_owner", user_text, images)
+        reply = process_user_message("webapp_owner", user_text, image_blobs)
         return jsonify({"reply": reply})
     except Exception as e:
         traceback.print_exc()
         return jsonify({"reply": f"⚠️ 處理異常：{str(e)}"})
 
-@app.route('/setup')
+@app.route("/setup")
 def setup_commands():
     app_id = os.environ.get("DISCORD_APP_ID")
     bot_token = os.environ.get("DISCORD_TOKEN")
@@ -732,22 +753,22 @@ def setup_commands():
     commands_list = [
         {
             "name": "t",
-            "description": "輸入文字記錄或傾計（無需再揀欄位）",
-            "integration_types": [0, 1],
-            "contexts": [0, 1, 2],
+            "description": "輸入文字記錄或查詢（無需再揀欄位）",
+            "integration_types": list(range(2)),
+            "contexts": list(range(3)),
             "options": [
                 {"name": "text", "description": "直接打字", "type": 3, "required": True}
             ]
         },
         {
             "name": "p",
-            "description": "上傳最多3張相片記錄（無需再揀欄位）",
-            "integration_types": [0, 1],
-            "contexts": [0, 1, 2],
+            "description": "上傳相片記錄（支援一次最多 3 張相）",
+            "integration_types": list(range(2)),
+            "contexts": list(range(3)),
             "options": [
-                {"name": "image", "description": "第1張相", "type": 11, "required": True},
-                {"name": "image2", "description": "第2張相（可選）", "type": 11, "required": False},
-                {"name": "image3", "description": "第3張相（可選）", "type": 11, "required": False},
+                {"name": "image", "description": "第 1 張相", "type": 11, "required": True},
+                {"name": "image2", "description": "第 2 張相（可選）", "type": 11, "required": False},
+                {"name": "image3", "description": "第 3 張相（可選）", "type": 11, "required": False},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
             ]
         }
@@ -755,7 +776,7 @@ def setup_commands():
     res = requests.put(url, headers=headers, json=commands_list)
     return jsonify({"status": res.status_code, "discord_response": res.json()})
 
-@app.route('/interactions', methods=['POST'])
+@app.route("/interactions", methods=["POST"])
 def interactions():
     signature = request.headers.get("X-Signature-Ed25519")
     timestamp = request.headers.get("X-Signature-Timestamp")
@@ -782,4 +803,4 @@ def interactions():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port)
+    app.run(host="0.0.0.0", port=port)
