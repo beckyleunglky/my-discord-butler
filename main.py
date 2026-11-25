@@ -259,7 +259,7 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 6. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
 
 def call_ai(prompt_text, img_b64_list=None):
-    if GEMINI_API_KEY:
+    if if GEMINI_API_KEY and img_b64_list:
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
@@ -320,6 +320,11 @@ def process_message(user_id, text, img_b64_list=None):
     stats = compute_stats(history, cur_date)
     recent_3d = filter_recent_3_days(history, cur_date)
     fare_hint = lookup_hk_transit_fare(text)
+    if fare_hint and "$" in fare_hint:
+    fare_val = fare_hint.split("$").pop()
+    PENDING_ACTIONS[user_id] = [{"sheet": "accounting", "rows": [[cur_date, "行", text, 1, fare_val, fare_val, "八達通" if "八達通" in text else "未註明", 0]]}]
+    return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n• [記帳] {cur_date} | 行 | {text} x1 | 總額 ${fare_val} | {'八達通' if '八達通' in text else '未註明'} | 庫存 0"
+
     prev_pending = PENDING_ACTIONS.get(user_id)
 
     prompt = f"香港時間：{cur_date} {cur_time}\n可用付款方式：{stats.get('payment_methods')}\n官方車費提示：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
