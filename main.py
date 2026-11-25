@@ -435,13 +435,15 @@ def bg_discord(data):
         elif str(o.get("name", "")).startswith("image"):
             info = resolved.get(o.get("value"), {})
             if info.get("url"):
-                r = requests.get(info["url"], timeout=15)
+                r = requests.get(info.get("url"), timeout=15)
                 imgs.append({"mime": r.headers.get("Content-Type", "image/jpeg").split(";").pop(0), "data": base64.b64encode(r.content).decode()})
     try:
         rep = process_message("discord_user", txt, imgs)
     except Exception as e:
         rep = f"⚠️ {str(e)}"
-    requests.post(url, json={"content": (f"> {txt}\n{rep}" if txt else rep)[:1950]})
+    full_msg = f"> {txt}\n{rep}" if txt else rep
+    safe_msg = "".join(itertools.islice(full_msg, 0, 1950))
+    requests.post(url, json={"content": safe_msg})
 
 @app.route("/setup")
 def setup_commands():
