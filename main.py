@@ -1,10 +1,9 @@
 import os
 import re
 import json
-import time
 import base64
 import threading
-import itertools
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz
@@ -23,7 +22,7 @@ WRITE_LOCK = threading.Lock()
 PENDING_ACTIONS = {}
 CHAT_HISTORY = {}
 
-DEFAULT_PAYMENT_METHODS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
+PAYMENT_METHODS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
 
 SIMP_TO_TRAD = {
     "体脂率": "體脂率", "体脂": "體脂率", "内脏脂肪等级": "內臟脂肪等級", "内脏脂肪": "內臟脂肪等級",
@@ -40,6 +39,8 @@ def to_trad_text(text):
 
 def normalize_date_str(val):
     s = str(val).strip()
+    if not s:
+        return ""
     if "T" in s and s.endswith("Z"):
         try:
             dt_utc = datetime.fromisoformat(s.replace("Z", "+00:00"))
@@ -52,27 +53,17 @@ def normalize_date_str(val):
         return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     return s
 
-def parse_num(val_str):
-    m = re.search(r"-?[\d.]+", str(val_str))
-    return float(m.group()) if m else 0.0
-
-def get_col(row, idx, default=""):
-    val = next(itertools.islice(row, idx, idx + 1), default)
-    return str(val).strip() if val is not None else default
-
 def fetch_single_sheet(sheet_name):
     try:
-        res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=10)
+        res = requests.get(GAS_WEBAPP_URL, params={"sheet": sheet_name}, timeout=8)
         if res.status_code == 200:
-            raw = res.json()
-            if isinstance(raw, list):
-                return sheet_name, raw
-            if isinstance(raw, dict):
-                for key in ("values", "data", "rows", "result"):
-                    if isinstance(raw.get(key), list):
-                        return sheet_name, raw.get(key)
+            data = res.json()
+            if isinstance(data, list):
+                return sheet_name, data
+            if isinstance(data, dict):
+                return sheet_name, data.get("values") or data.get("data") or []
     except Exception as e:
-        print(f"讀取 {sheet_name} 失敗: {e}")
+        print(f"讀取 {sheet_name} 失敗: {e}", flush=True)
     return sheet_name, []
 
 def read_all_sheets_fast():
@@ -81,157 +72,69 @@ def read_all_sheets_fast():
         results = executor.map(fetch_single_sheet, sheets)
     return dict(results)
 
-def get_dynamic_payment_methods(acc_rows):
-    methods = list(DEFAULT_PAYMENT_METHODS)
-    for r in acc_rows:
-        pm = get_col(r, 6)
-        if pm and pm not in ("付款方式", "-", "未註明", "") and pm not in methods:
-            methods.append(pm)
-    return methods
-
-def build_recent_rows_with_index(history_data, limit=35):
-    indexed = {}
-    for s_name, rows in history_data.items():
-        if not rows:
-            indexed[s_name] = []
+def build_indexed_recent_rows(sheet_rows, limit=25):
+    indexed = []
+    for idx, r in enumerate(sheet_rows):
+        row_num = idx + 1
+        if idx == 0 and r and any(h in str(r[0]) for h in ["日期", "Date", "date"]):
+            indexed.append({"row_index": row_num, "header": r})
             continue
-        start_idx = 0
-        first_c0 = get_col(next(iter(rows)), 0)
-        if first_c0 in ("日期", "Date", "date"):
-            start_idx = 1
-        total_len = len(rows)
-        begin = max(start_idx, total_len - limit)
-        out = []
-        for idx in range(begin, total_len):
-            r = next(itertools.islice(rows, idx, idx + 1))
-            clean_r = list(r)
-            if clean_r:
-                clean_r = [normalize_date_str(get_col(clean_r, 0))] + clean_r[1:]
-            out.append({"row_index": idx + 1, "cells": clean_r})
-        indexed[s_name] = out
+        clean_r = list(r)
+        if clean_r:
+            clean_r[0] = normalize_date_str(clean_r[0])
+        indexed.append({"row_index": row_num, "data": clean_r})
+    if len(indexed) > limit + 1:
+        return [indexed[0]] + indexed[-limit:]
     return indexed
 
-def calc_all_sheets_summary(history_data, current_date):
-    current_month = current_date[:7]
-    intake_rows = history_data.get("intake", [])
-    total_p, total_fe, total_kcal = 0.0, 0.0, 0.0
-    today_foods = []
-    for r in intake_rows:
-        if normalize_date_str(get_col(r, 0)) == current_date:
-            today_foods.append(f"{get_col(r, 2)}({get_col(r, 3)})")
-            total_p += parse_num(get_col(r, 4))
-            total_fe += parse_num(get_col(r, 5))
-            total_kcal += parse_num(get_col(r, 6))
-
-    med_rows = history_data.get("medical record", [])
-    weights = []
-    for r in med_rows:
-        if to_trad_text(get_col(r, 2)) == "體重":
-            w = parse_num(get_col(r, 3))
-            if w > 0:
-                weights.append((normalize_date_str(get_col(r, 0)), w))
-    latest_w = weights[-1][1] if weights else None
-    target_p = round(latest_w * 1.6, 1) if latest_w else 100.0
-
-    acc_rows = history_data.get("accounting", [])
-    today_spend, month_spend = 0.0, 0.0
-    month_by_cat, month_by_pay, stock_map = {}, {}, {}
-    for r in acc_rows:
-        d_str = normalize_date_str(get_col(r, 0))
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
-            continue
-        cat = get_col(r, 1, "未分類")
-        item = get_col(r, 2)
-        amt = parse_num(get_col(r, 5))
-        pay = get_col(r, 6, "-")
-        stk = parse_num(get_col(r, 7))
-        if d_str == current_date:
-            today_spend += amt
-        if d_str.startswith(current_month):
-            month_spend += amt
-            if amt > 0:
-                month_by_cat[cat] = round(month_by_cat.get(cat, 0.0) + amt, 1)
-                month_by_pay[pay] = round(month_by_pay.get(pay, 0.0) + amt, 1)
-        if item and stk != 0:
-            stock_map[item] = round(stock_map.get(item, 0.0) + stk, 1)
-
-    skin_rows = history_data.get("skincare", [])
-    month_skin_days = set()
-    for r in skin_rows:
-        d_str = normalize_date_str(get_col(r, 0))
-        if d_str.startswith(current_month):
-            month_skin_days.add(d_str)
-
-    return {
-        "intake": {
-            "今日食物": today_foods,
-            "今日蛋白質_g": round(total_p, 1),
-            "蛋白質目標_g": target_p,
-            "尚差蛋白質_g": round(max(0.0, target_p - total_p), 1),
-            "今日熱量_kcal": round(total_kcal, 1)
-        },
-        "medical": {"最新體重_kg": latest_w},
-        "accounting": {
-            "今日開支": round(today_spend, 1),
-            "本月開支": round(month_spend, 1),
-            "本月分類明細": month_by_cat,
-            "本月付款方式明細": month_by_pay,
-            "庫存淨餘額": stock_map
-        },
-        "skincare": {"本月護膚總天數": len(month_skin_days)}
-    }
-
-def execute_sheet_operations(operations):
+def execute_sheet_operations(ops):
     with WRITE_LOCK:
-        for op in operations:
+        for op in ops:
             action = op.get("action", "append")
             sheet_name = op.get("sheet")
             if not sheet_name:
                 continue
-            try:
-                if action == "append":
-                    rows = op.get("rows", [])
-                    clean_rows = []
-                    seen_keys = set()
-                    if sheet_name == "medical record":
-                        _, latest_vals = fetch_single_sheet("medical record")
-                        for r in latest_vals:
-                            d0 = normalize_date_str(get_col(r, 0))
-                            if re.match(r"^\d{4}-\d{2}-\d{2}$", d0):
-                                seen_keys.add(f"{d0}|{to_trad_text(get_col(r, 1))}|{to_trad_text(get_col(r, 2))}")
-                    for row in rows:
-                        if sheet_name == "medical record" and len(row) >= 4:
-                            d0 = normalize_date_str(get_col(row, 0))
-                            c1 = to_trad_text(get_col(row, 1))
-                            i2 = to_trad_text(get_col(row, 2))
-                            v3 = to_trad_text(get_col(row, 3))
-                            k = f"{d0}|{c1}|{i2}"
-                            if k in seen_keys:
-                                continue
-                            seen_keys.add(k)
-                            clean_rows.append([d0, c1, i2, v3])
-                        else:
-                            clean_rows.append(row)
-                    if clean_rows:
-                        res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet_name, "rows": clean_rows}, timeout=15)
-                        if res.status_code != 200:
-                            return False
-                elif action == "update":
-                    row_index = int(op.get("row_index", 0))
-                    row_data = op.get("row", [])
-                    if row_index >= 2 and row_data:
-                        res = requests.post(GAS_WEBAPP_URL, json={"action": "update", "sheet": sheet_name, "row_index": row_index, "row": row_data}, timeout=15)
-                        if res.status_code != 200:
-                            return False
-                elif action == "delete":
-                    row_index = int(op.get("row_index", 0))
-                    if row_index >= 2:
-                        res = requests.post(GAS_WEBAPP_URL, json={"action": "delete", "sheet": sheet_name, "row_index": row_index}, timeout=15)
-                        if res.status_code != 200:
-                            return False
-            except Exception as e:
-                print(f"執行表格操作失敗: {e}")
-                return False
+            if action == "append":
+                rows = op.get("rows", [])
+                clean_rows = []
+                seen_keys = set()
+                if sheet_name == "medical record":
+                    _, latest_values = fetch_single_sheet("medical record")
+                    for r in latest_values:
+                        if len(r) >= 3:
+                            d_str = normalize_date_str(r[0])
+                            if re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+                                seen_keys.add(f"{d_str}|{to_trad_text(r[1])}|{to_trad_text(r[2])}")
+                for row in rows:
+                    if sheet_name == "medical record" and len(row) >= 4:
+                        d_str = normalize_date_str(row[0])
+                        t_cat = to_trad_text(row[1])
+                        t_item = to_trad_text(row[2])
+                        t_val = to_trad_text(row[3])
+                        key = f"{d_str}|{t_cat}|{t_item}"
+                        if key in seen_keys:
+                            continue
+                        seen_keys.add(key)
+                        clean_rows.append([d_str, t_cat, t_item, t_val])
+                    else:
+                        clean_rows.append(row)
+                if clean_rows:
+                    res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet_name, "rows": clean_rows}, timeout=12)
+                    if res.status_code != 200:
+                        return False
+            elif action == "update":
+                row_index = op.get("row_index")
+                row_data = op.get("row", [])
+                if row_index and row_data:
+                    res = requests.post(GAS_WEBAPP_URL, json={"action": "update", "sheet": sheet_name, "row_index": int(row_index), "row": row_data}, timeout=12)
+                    if res.status_code != 200:
+                        return False
+            elif action == "delete":
+                row_index = op.get("row_index")
+                if row_index:
+                    res = requests.post(GAS_WEBAPP_URL, json={"action": "delete", "sheet": sheet_name, "row_index": int(row_index)}, timeout=12)
+                    if res.status_code != 200:
+                        return False
         return True
 
 def extract_json_safely(raw_text):
@@ -242,305 +145,267 @@ def extract_json_safely(raw_text):
         return json.loads(cleaned[start:end+1])
     raise Exception("AI 未回傳有效 JSON 格式")
 
-def get_valid_gemini_models():
-    try:
-        res = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", timeout=10)
-        if res.status_code == 200:
-            models = []
-            for m in res.json().get("models", []):
-                name = m.get("name", "")
-                methods = m.get("supportedGenerationMethods", [])
-                if "generateContent" in methods and "flash" in name.lower() and "1.5" not in name and "2.0" not in name:
-                    models.append(name)
-            models.sort(key=lambda x: ("3.8" not in x and "3.5" not in x and "3.0" not in x, "lite" in x))
-            if models:
-                return models
-    except Exception:
-        pass
-    return ["models/gemini-3.8-flash", "models/gemini-2.5-flash", "models/gemini-2.5-flash-lite"]
-
 def call_gemini_text(system_prompt, user_prompt):
     if not GEMINI_API_KEY:
-        return None
-    parts = [{"text": system_prompt + "\n\n" + user_prompt}]
-    for model_path in get_valid_gemini_models():
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:generateContent?key={GEMINI_API_KEY}"
-        for attempt in range(2):
-            try:
-                res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=25)
-                if res.status_code == 200:
-                    cands = res.json().get("candidates", [])
-                    if cands:
-                        p_list = cands.get("content", {}).get("parts", [])
-                        if p_list:
-                            return p_list.get("text", "").strip()
-                if res.status_code in (429, 503):
-                    time.sleep(1.5)
-                    continue
-                break
-            except Exception:
-                break
-    return None
+        raise Exception("未設定 GEMINI_API_KEY")
+    candidates = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    last_err = ""
+    for m_name in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={GEMINI_API_KEY}"
+        payload = {"contents": [{"parts": [{"text": system_prompt + "\n\n" + user_prompt}]}]}
+        try:
+            res = requests.post(url, json=payload, timeout=18)
+            if res.status_code == 200:
+                return res.json()["candidates"][0]["content"]["parts"][0]["text"]
+            last_err = f"({res.status_code}) {res.text[:120]}"
+        except Exception as ex:
+            last_err = str(ex)
+    raise Exception(f"Gemini 繁忙: {last_err}")
+
+def call_groq_ai(system_prompt, user_prompt, valid_image_urls=None):
+    if not GROQ_API_KEY:
+        raise Exception("未設定 GROQ_API_KEY")
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+    base_url = "https://api.groq.com/openai/v1"
+    if valid_image_urls:
+        user_content = [{"type": "text", "text": user_prompt}]
+        for url in valid_image_urls:
+            user_content.append({"type": "image_url", "image_url": {"url": url}})
+        candidates = ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"]
+    else:
+        user_content = user_prompt
+        candidates = ["llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.1-8b-instant"]
+
+    last_err = ""
+    for model_name in candidates:
+        payload = {
+            "model": model_name,
+            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
+            "temperature": 0.1,
+            "max_tokens": 1500
+        }
+        try:
+            res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=18)
+            if res.status_code == 200:
+                return res.json()["choices"][0]["message"]["content"]
+            last_err = f"({res.status_code}) {res.text[:120]}"
+        except Exception as ex:
+            last_err = str(ex)
+    raise Exception(f"Groq 繁忙: {last_err}")
 
 def call_gemini_vision(system_prompt, user_prompt, valid_image_urls):
     if not GEMINI_API_KEY:
         raise Exception("未設定 GEMINI_API_KEY")
     parts = [{"text": system_prompt + "\n\n" + user_prompt}]
     for url in valid_image_urls:
-        img_res = requests.get(url, timeout=15)
-        mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")
+        img_res = requests.get(url, timeout=12)
+        mime = img_res.headers.get("Content-Type", "image/jpeg").split(";")[0]
         b64 = base64.b64encode(img_res.content).decode("utf-8")
         parts.append({"inline_data": {"mime_type": mime, "data": b64}})
-
-    last_err = ""
-    for model_path in get_valid_gemini_models():
-        endpoint = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:generateContent?key={GEMINI_API_KEY}"
-        for attempt in range(2):
-            res = requests.post(endpoint, json={"contents": [{"parts": parts}]}, timeout=30)
-            if res.status_code == 200:
-                cands = res.json().get("candidates", [])
-                if cands:
-                    p_list = cands.get("content", {}).get("parts", [])
-                    if p_list:
-                        return extract_json_safely(p_list.get("text", ""))
-            last_err = f"({res.status_code}) {res.text[:120]}"
-            if res.status_code in (429, 503):
-                time.sleep(1.5)
-                continue
-            break
-    raise Exception(f"Gemini 視覺暫時繁忙: {last_err}")
-
-def call_groq_json(system_prompt, user_prompt, valid_image_urls):
-    if not GROQ_API_KEY:
-        raise Exception("未設定 GROQ_API_KEY")
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    base_url = "https://api.groq.com/openai/v1"
-
-    models_res = requests.get(base_url + "/models", headers=headers, timeout=10)
-    avail_ids = [
-        m["id"] for m in models_res.json().get("data", [])
-        if not any(bad in m["id"] for bad in ["whisper", "guard", "tts", "safeguard", "orpheus", "compound"])
-    ]
-
-    if valid_image_urls:
-        user_content = [{"type": "text", "text": user_prompt}]
-        for url in valid_image_urls:
-            user_content.append({"type": "image_url", "image_url": {"url": url}})
-        vision_first = [m for m in avail_ids if any(k in m for k in ["scout", "maverick", "vision", "llama-4", "vl"])]
-        candidates = vision_first + [m for m in avail_ids if m not in vision_first]
-    else:
-        fast_direct = [m for m in avail_ids if any(k in m for k in ["70b", "maverick", "scout", "8b"])]
-        candidates = fast_direct + [m for m in avail_ids if m not in fast_direct]
-        user_content = user_prompt
-
-    last_err = ""
-    for model_name in candidates:
-        payload = {
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content}
-            ],
-            "temperature": 0.1,
-            "max_tokens": 2048
-        }
-        res = requests.post(base_url + "/chat/completions", headers=headers, json=payload, timeout=30)
+    for m_name in ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={GEMINI_API_KEY}"
+        res = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=20)
         if res.status_code == 200:
-            raw_text = next(iter(res.json()["choices"]))["message"]["content"]
-            try:
-                return extract_json_safely(raw_text)
-            except Exception:
-                last_err = f"{model_name} 格式異常"
-                continue
-        last_err = f"({res.status_code}) {res.text[:120]}"
+            return res.json()["candidates"][0]["content"]["parts"][0]["text"]
+    raise Exception("Gemini 視覺辨識暫時繁忙")
 
-    if valid_image_urls and GEMINI_API_KEY:
-        return call_gemini_vision(system_prompt, user_prompt, valid_image_urls)
-    raise Exception(f"AI 模型暫時繁忙: {last_err}")
-
-def build_record_prompt(payment_methods):
-    pay_str = "、".join(payment_methods)
-    return f"""
-你係私人資料庫錄入引擎。
-【最高原則：極度精簡、零開場白、零點評、零廢話！】
+RECORD_SYSTEM_PROMPT = """
+你係「私人生活總管」嘅【極速錄入與修改引擎】。
+【極度精簡原則（最高優先）】
+嚴禁講任何開場白、表情符號廢話或結尾寒暄，直接輸出重點！
 
 你必須嚴格輸出純 JSON 格式：
-{{
-  "intent": "chat 或 missing_info 或 ready_to_confirm 或 direct_query",
-  "missing_prompt": "若為 missing_info，用一句最簡短文字指出漏咗邊項必填資料",
-  "preview_text": "若為 ready_to_confirm，逐行列出即將新增、修改或刪除嘅完整欄位內容",
+{
+  "intent": "chat 或 missing 或 preview",
+  "missing_msg": "若 intent 為 missing，直接列出欠缺的必填欄位請用戶補充（例如：請補充：付款方式（八達通 / 現金 / Earn more / BOC 0012 / Easy / Red / Clear / TB））",
+  "preview_msg": "若 intent 為 preview，極簡列出即將寫入/修改/刪除的完整欄位核對清單，最後加一句：回覆 ok 確認入表，或直接輸入修改內容。",
   "operations": [
-    {{
+    {
       "action": "append 或 update 或 delete",
       "sheet": "intake 或 medical record 或 accounting 或 skincare",
-      "row_index": 2,
+      "row_index": 15,
       "rows": [["欄位1", "欄位2"]],
-      "row": ["完整修改後的一行欄位"]
-    }}
-  ],
-  "query_answer": "若為 direct_query，直接用最精簡數字或事實回答，不加任何寒暄"
-}}
+      "row": ["完整更新後的一行欄位"]
+    }
+  ]
+}
 
-### 【意圖判斷規則】
-1. **chat（純傾計／問建議／分析規劃）：** 用戶問食乜好、點配搭護膚、理財建議或閒聊 -> `"intent": "chat"`。
-2. **direct_query（查數據／問統計）：** 問今日食咗幾多蛋白質、用咗幾多錢、剩幾多庫存 -> `"intent": "direct_query"`，直接用系統提供嘅統計摘要回答。
-3. **修改或刪除過去紀錄：** 用戶要求改或刪過去紀錄（例如「尋日條地鐵改用 Red 畀」、「刪走今日條熱檸水」）：
-   - 從帶 `row_index` 嘅歷史數據精準找出該行，設定 `"intent": "ready_to_confirm"`，在 `operations` 填入 `"action": "update"`（附完整 `row` 陣列及 `row_index`）或 `"action": "delete"`（附 `row_index`），在 `preview_text` 列出「修改前 vs 修改後」（或即將刪除項目）。
-4. **新增紀錄（文字或相片）：**
-   - **accounting（8 欄：日期 | 消費類別 | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫）：**
-     - 消費類別：食、衣、住、行、娛樂、教育、醫療與保健、個人護理。
-     - 付款方式必須匹配：{pay_str}（若用戶無提供付款方式且非純出庫，必須設為 `"missing_info"` 並提醒補充金額或付款方式；香港地鐵無寫銀碼可按成人八達通車費自動填入）。
-     - 出/入庫：買入可囤積品填 `+數量`；開新／用完填 `-數量`；即時消費填 `0`。
-   - **intake（7 欄：日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量）：** 有食物名即可估算並進 `"ready_to_confirm"`。
-   - **medical record（4 欄：日期 | 類別 | 項目 | 數值）：** 指標轉繁體、同日去重後進 `"ready_to_confirm"`。
-   - **skincare（5 欄：日期 | 早/晚 | 使用產品 | 使用儀器mode | 皮膚狀況）：** 齊全後進 `"ready_to_confirm"`。
+### 【判斷規則】
+1. 若用戶只是純傾計、問問題、問建議、查統計或核對過往資料（並非要新增、修改或刪除紀錄），"intent" 必須設為 "chat"，"operations" 設為 []。
+2. 若用戶要「修改」或「刪除」過去紀錄，從歷史數據找出對應 "row_index"（第1行標題是1，數據由2起），action 用 "update" 或 "delete"，"intent" 設為 "preview"。
+3. 若用戶要「新增紀錄」：
+   - **intake（7欄）：** 日期 | 時間 | 進食物 | 份量 | 蛋白質 | 鐵質 | 熱量（有食物名即齊料，營養由你自動估算）
+   - **medical record（4欄）：** 日期 | 類別 | 項目 | 數值（繁體中文，同日同項目自動去重）
+   - **accounting（8欄）：** 日期 | 消費類別(食/衣/住/行/娛樂/教育/醫療與保健/個人護理) | 項目 | 數量 | 單價 | 總金額 | 付款方式 | 出/入庫(+數量/-數量/0)
+     - 必填檢查：若無金額（港鐵車資除外，港鐵無寫金額自動按八達通成人車費估算）或有消費金額卻無提及付款方式（指定選項：八達通、現金、Earn more、BOC 0012、Easy、Red、Clear、TB），"intent" 設為 "missing"！
+   - **skincare（5欄）：** 日期 | 早/晚 | 使用產品 | 使用儀器mode | 皮膚狀況（無提及早/晚預設依時間：12:00前早，12:00後晚）
+   - 齊料後 "intent" 必須設為 "preview"，絕對不可跳過預覽！
 """
 
 CHAT_SYSTEM_PROMPT = """
-你係我嘅貼身生活拍檔兼私人顧問（識得睇我嘅飲食、體重驗血、開支庫存同護膚紀錄）。
-請用自然、地道、輕鬆好傾嘅廣東話同我對話，語氣親切有洞察力，好似一個醒目又關心我嘅朋友咁，結合我嘅真實數據畀出實用建議，唔好講機械人式官腔。
+你係我嘅貼身生活拍檔兼私人顧問（說話自然、地道廣東話、輕鬆好傾、有洞察力，像聰明貼心的朋友，不死板、不講機械人套話）。
+請根據用戶的4個Google Sheets分頁真實歷史數據，自然回答用戶的問題、統計查詢或生活/飲食/護膚/理財建議。直接回答重點，語氣自然流暢。
 """
 
 def handle_slash_command_bg(interaction_data):
     app_id = interaction_data.get("application_id")
     token = interaction_data.get("token")
+    user_id = str(interaction_data.get("member", {}).get("user", {}).get("id") or interaction_data.get("user", {}).get("id") or "default")
     followup_url = f"https://discord.com/api/v10/webhooks/{app_id}/{token}"
 
-    user_obj = interaction_data.get("member", {}).get("user") or interaction_data.get("user") or {}
-    user_id = str(user_obj.get("id", "default_user"))
-
-    data = interaction_data.get("data", {})
-    options = data.get("options", [])
-    resolved_attachments = data.get("resolved", {}).get("attachments", {})
-
-    user_text = ""
-    valid_image_urls = []
-    for opt in options:
-        opt_name = opt.get("name", "")
-        if opt_name == "text":
-            user_text = str(opt.get("value", "")).strip()
-        elif opt_name.startswith("image"):
-            att_id = opt.get("value")
-            att_info = resolved_attachments.get(att_id, {})
-            if att_info.get("url"):
-                valid_image_urls.append(att_info["url"])
-
-    hk_tz = pytz.timezone('Asia/Hong_Kong')
-    now_hk = datetime.now(hk_tz)
-    current_date = now_hk.strftime("%Y-%m-%d")
-    current_time = now_hk.strftime("%H:%M")
-
     try:
-        pending = PENDING_ACTIONS.get(user_id)
-        lower_cmd = user_text.lower().strip()
+        data = interaction_data.get("data", {})
+        options = data.get("options", [])
+        resolved_attachments = data.get("resolved", {}).get("attachments", {})
 
-        if pending and not valid_image_urls:
-            if lower_cmd in ("ok", "yes", "y", "確認", "确认", "好", "入表", "confirm"):
-                ops = pending.get("operations", [])
-                ok = execute_sheet_operations(ops)
-                PENDING_ACTIONS.pop(user_id, None)
-                msg = "✅ 已正式更新表格！" if ok else "⚠️ Google Sheets 更新失敗，請稍後再試。"
-                requests.post(followup_url, json={"content": msg})
+        user_text = ""
+        valid_image_urls = []
+        for opt in options:
+            if opt.get("name") == "text":
+                user_text = str(opt.get("value", "")).strip()
+            elif opt.get("name") == "image":
+                att_id = opt.get("value")
+                att_info = resolved_attachments.get(att_id, {})
+                if att_info.get("url"):
+                    valid_image_urls.append(att_info["url"])
+
+        lower_txt = user_text.lower().strip()
+
+        # 處理確認入表指令
+        if lower_txt in ["ok", "okay", "yes", "y", "確認", "确定", "好", "入表", "確定"] and not valid_image_urls:
+            pending = PENDING_ACTIONS.get(user_id)
+            if not pending:
+                requests.post(followup_url, json={"content": "目前無待確認的紀錄。"}, timeout=10)
                 return
-            elif lower_cmd in ("cancel", "no", "取消", "唔要", "算"):
-                PENDING_ACTIONS.pop(user_id, None)
-                requests.post(followup_url, json={"content": "🗑️ 已取消。"})
-                return
+            success = execute_sheet_operations(pending["operations"])
+            PENDING_ACTIONS.pop(user_id, None)
+            msg = "✅ 已寫入 Google Sheets。" if success else "⚠️ 寫入失敗，請檢查 Apps Script 部署版本。"
+            requests.post(followup_url, json={"content": msg}, timeout=10)
+            return
+
+        if lower_txt in ["cancel", "no", "取消", "算了", "唔入"] and not valid_image_urls:
+            PENDING_ACTIONS.pop(user_id, None)
+            requests.post(followup_url, json={"content": "已取消該筆暫存紀錄。"}, timeout=10)
+            return
+
+        hk_tz = pytz.timezone("Asia/Hong_Kong")
+        now_hk = datetime.now(hk_tz)
+        current_date = now_hk.strftime("%Y-%m-%d")
+        current_time = now_hk.strftime("%H:%M")
 
         history_data = read_all_sheets_fast()
-        all_stats = calc_all_sheets_summary(history_data, current_date)
-        pay_methods = get_dynamic_payment_methods(history_data.get("accounting", []))
-        indexed_recent = build_recent_rows_with_index(history_data, limit=35)
+        indexed_history = {k: build_indexed_recent_rows(v, limit=25) for k, v in history_data.items()}
 
-        context_block = f"""
-【系統香港時間】{current_date} {current_time}
-【4 大分頁即時統計摘要】{json.dumps(all_stats, ensure_ascii=False)}
-【各分頁最近 35 行紀錄（附真實行號 row_index，修改或刪除時請務必使用此 row_index）】{json.dumps(indexed_recent, ensure_ascii=False)}
+        pending_context = ""
+        if user_id in PENDING_ACTIONS:
+            pending_context = f"\n【用戶上一筆尚未確認的暫存操作（若用戶正在補充資料或要求修改，請合併更新後重新輸出 preview）】\n{json.dumps(PENDING_ACTIONS[user_id], ensure_ascii=False)}\n"
+
+        record_prompt = f"""【香港時間】{current_date} {current_time}
+{pending_context}
+【各分頁最近紀錄（含 row_index）】
+{json.dumps(indexed_history, ensure_ascii=False)}
+
+【用戶最新輸入】
+{user_text}
 """
-        if pending and not valid_image_urls:
-            context_block += f"\n【用戶上一輪待確認草稿（若用戶正補充漏空資料或修改欄位，請合併並輸出最新 preview_text）】\n{json.dumps(pending, ensure_ascii=False)}\n"
-
-        rec_prompt = build_record_prompt(pay_methods)
-        user_payload = f"{context_block}\n【用戶最新訊息】\n{user_text}"
-        res_json = call_groq_json(rec_prompt, user_payload, valid_image_urls)
-        intent = res_json.get("intent", "chat")
-
-        if intent == "missing_info":
-            if res_json.get("operations"):
-                PENDING_ACTIONS[user_id] = {"operations": res_json["operations"], "preview_text": res_json.get("preview_text", "")}
-            reply = f"⚠️ {res_json.get('missing_prompt', '資料未齊全，請補充。')}"
-        elif intent == "ready_to_confirm":
-            ops = res_json.get("operations", [])
-            preview = res_json.get("preview_text", "")
-            PENDING_ACTIONS[user_id] = {"operations": ops, "preview_text": preview}
-            reply = f"📋 **請確認以下操作：**\n{preview}\n\n（回覆 **`/t ok`** 確認執行，或直接輸入修改內容）"
-        elif intent == "direct_query":
-            reply = res_json.get("query_answer", "暫無相關數據。")
+        if valid_image_urls:
+            try:
+                raw_out = call_groq_ai(RECORD_SYSTEM_PROMPT, record_prompt, valid_image_urls)
+            except Exception:
+                raw_out = call_gemini_vision(RECORD_SYSTEM_PROMPT, record_prompt, valid_image_urls)
         else:
-            u_hist = CHAT_HISTORY.get(user_id, [])
-            hist_str = "\n".join([f"{m['role']}: {m['text']}" for m in u_hist[-6:]])
-            chat_user_prompt = f"{context_block}\n【最近對話】\n{hist_str}\n\n【用戶】{user_text}"
-            gem_reply = call_gemini_text(CHAT_SYSTEM_PROMPT, chat_user_prompt)
-            reply = gem_reply if gem_reply else (res_json.get("query_answer") or "明白，有咩想傾隨時講！")
-            u_hist.append({"role": "用戶", "text": user_text})
-            u_hist.append({"role": "助理", "text": reply})
-            CHAT_HISTORY[user_id] = u_hist[-10:]
+            raw_out = call_groq_ai(RECORD_SYSTEM_PROMPT, record_prompt)
 
-        header = f"> {user_text}\n" if user_text else ""
-        requests.post(followup_url, json={"content": (header + reply)[:1950]})
+        parsed = extract_json_safely(raw_out)
+        intent = parsed.get("intent", "chat")
+
+        if intent == "missing":
+            if parsed.get("operations"):
+                PENDING_ACTIONS[user_id] = {"operations": parsed["operations"], "input": user_text}
+            reply = parsed.get("missing_msg", "資料未齊全，請補充欠缺項目。")
+            requests.post(followup_url, json={"content": reply[:1950]}, timeout=10)
+            return
+
+        if intent == "preview":
+            ops = parsed.get("operations", [])
+            PENDING_ACTIONS[user_id] = {"operations": ops, "input": user_text}
+            reply = parsed.get("preview_msg", "請回覆 ok 確認入表。")
+            requests.post(followup_url, json={"content": reply[:1950]}, timeout=10)
+            return
+
+        # 若為純傾計或查詢，切換至 Gemini 自然對話模式
+        user_chats = CHAT_HISTORY.get(user_id, [])[-6:]
+        chat_prompt = f"""【香港時間】{current_date} {current_time}
+【用戶4個分頁真實數據（已轉為香港日期）】
+{json.dumps(indexed_history, ensure_ascii=False)}
+
+【最近對話】
+{json.dumps(user_chats, ensure_ascii=False)}
+
+【用戶最新訊息】
+{user_text}
+"""
+        try:
+            chat_reply = call_gemini_text(CHAT_SYSTEM_PROMPT, chat_prompt)
+        except Exception:
+            chat_reply = call_groq_ai(CHAT_SYSTEM_PROMPT, chat_prompt)
+
+        user_chats.append({"user": user_text, "assistant": chat_reply})
+        CHAT_HISTORY[user_id] = user_chats[-6:]
+
+        requests.post(followup_url, json={"content": chat_reply[:1950]}, timeout=10)
 
     except Exception as e:
-        requests.post(followup_url, json={"content": f"⚠️ 系統提示：{str(e)}"})
+        err_detail = traceback.format_exc()
+        print(f"背景處理錯誤:\n{err_detail}", flush=True)
+        try:
+            requests.post(followup_url, json={"content": f"⚠️ 處理時發生小狀況：{str(e)}"}, timeout=10)
+        except Exception:
+            pass
 
-@app.route('/')
+@app.route("/")
 def home():
-    return "Personal Butler Discord Direct Slash API is Online!", 200
+    return "Personal Butler API is Online!", 200
 
-@app.route('/setup')
+@app.route("/setup")
 def setup_commands():
     app_id = os.environ.get("DISCORD_APP_ID")
     bot_token = os.environ.get("DISCORD_TOKEN")
     if not app_id or not bot_token:
         return "Missing DISCORD_APP_ID or DISCORD_TOKEN", 400
-
     url = f"https://discord.com/api/v10/applications/{app_id}/commands"
     headers = {"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}
-
     commands_list = [
         {
             "name": "t",
-            "description": "記錄、修改、查詢或傾計",
+            "description": "輸入文字記錄、修改或傾計查詢",
             "integration_types": list(range(2)),
             "contexts": list(range(3)),
-            "options": [
-                {"name": "text", "description": "直接打字", "type": 3, "required": True}
-            ]
+            "options": [{"name": "text", "description": "直接打字", "type": 3, "required": True}]
         },
         {
             "name": "p",
-            "description": "上傳相片記錄（支援同時最多 3 張）",
+            "description": "上傳相片記錄（支援同時選最多3張）",
             "integration_types": list(range(2)),
             "contexts": list(range(3)),
             "options": [
-                {"name": "image", "description": "第 1 張相片", "type": 11, "required": True},
-                {"name": "image2", "description": "第 2 張相片（可選）", "type": 11, "required": False},
-                {"name": "image3", "description": "第 3 張相片（可選）", "type": 11, "required": False},
+                {"name": "image", "description": "第1張相", "type": 11, "required": True},
+                {"name": "image2", "description": "第2張相（可選）", "type": 11, "required": False},
+                {"name": "image3", "description": "第3張相（可選）", "type": 11, "required": False},
                 {"name": "text", "description": "補充說明（可選）", "type": 3, "required": False}
             ]
         }
     ]
-    res = requests.put(url, headers=headers, json=commands_list)
+    res = requests.put(url, headers=headers, json=commands_list, timeout=15)
     return jsonify({"status": res.status_code, "discord_response": res.json()})
 
-@app.route('/interactions', methods=['POST'])
+@app.route("/interactions", methods=["POST"])
 def interactions():
     signature = request.headers.get("X-Signature-Ed25519")
     timestamp = request.headers.get("X-Signature-Timestamp")
     body = request.data.decode("utf-8")
-
     if not signature or not timestamp or not DISCORD_PUBLIC_KEY:
         return "Invalid request", 401
-
     try:
         verify_key = VerifyKey(bytes.fromhex(DISCORD_PUBLIC_KEY))
         verify_key.verify(f"{timestamp}{body}".encode(), bytes.fromhex(signature))
@@ -550,13 +415,11 @@ def interactions():
     data = request.json
     if data.get("type") == 1:
         return jsonify({"type": 1})
-
     if data.get("type") == 2:
         threading.Thread(target=handle_slash_command_bg, args=(data,), daemon=True).start()
         return jsonify({"type": 5})
-
     return jsonify({"type": 1})
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port)
+    app.run(host="0.0.0.0", port=port)
