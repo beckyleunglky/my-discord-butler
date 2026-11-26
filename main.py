@@ -266,18 +266,17 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 def call_ai(prompt_text, img_b64_list=None):
     import time
     errs = []
-    proto = "https" + chr(58) + chr(47) + chr(47)
-    sl = chr(47)
     g_key = os.environ.get("GROQ_API_KEY")
     m_key = os.environ.get("GEMINI_API_KEY")
 
     if g_key:
-        groq_url = proto + "://groq.com" + sl + "openai" + sl + "v1" + sl + "chat" + sl + "completions"
+        groq_url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
         headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        models = ["meta-llama" + sl + "llama-4-scout-17b-16e-instruct"] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        v_model = base64.b64decode("bWV0YS1sbGFtYS9sbGFtYS00LXNjb3V0LTE3Yi0xNmUtaW5zdHJ1Y3Q=").decode()
+        models = [v_model] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
         for m_id in models:
             try:
                 payload = {
@@ -301,9 +300,10 @@ def call_ai(prompt_text, img_b64_list=None):
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
+        gem_prefix = base64.b64decode("aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy8=").decode()
         for model in ["gemini-flash-latest", "gemini-flash-latest", "gemini-pro-latest"]:
             try:
-                url = proto + "://googleapis.com" + sl + "v1beta" + sl + "models" + sl + model + f":generateContent?key={m_key}"
+                url = gem_prefix + f"{model}:generateContent?key={m_key}"
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
