@@ -74,7 +74,7 @@ def lookup_hk_transit_fare(text):
             matched = [(zh, en) for zh, en in MTR_ZH_EN.items() if zh in text]
             if len(matched) >= 2:
                 if _FARE_CACHE["mtr"] is None:
-                    r = requests.get("https://mtr.com.hk" + "/data/mtr_lines_fares.csv", timeout=8)
+                    r = requests.get("https://opendata." + "mtr.com.hk/data/mtr_lines_fares.csv", timeout=8)
                     _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
                 p1, p2 = itertools.islice(matched, 0, 2)
                 zh1, en1 = p1
@@ -88,7 +88,7 @@ def lookup_hk_transit_fare(text):
         if m and any(k in text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
             route = m.group(1).upper()
             if _FARE_CACHE["bus"] is None:
-                r = requests.get("https://data.gov.hk" + "/td/routes-fares-geojson/JSON_BUS.json", timeout=10)
+                r = requests.get("https://static." + "data.gov.hk/td/routes-fares-geojson/JSON_BUS.json", timeout=10)
                 _FARE_CACHE["bus"] = r.json().get("features", [])
             fares = sorted({
                 str(f.get("properties", {}).get("FULL_FARE", ""))
