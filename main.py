@@ -265,8 +265,9 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 
 def call_ai(prompt_text, img_b64_list=None):
     errs = []
+    sl = chr(47)
     if GROQ_API_KEY:
-        groq_url = groq_url = "https://" + "/".join(["://groq.com", "openai", "v1", "chat", "completions"])
+        groq_url = f"https:{sl}{sl}://groq.com{sl}openai{sl}v1{sl}chat{sl}completions"
         headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
@@ -297,8 +298,7 @@ def call_ai(prompt_text, img_b64_list=None):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in ["gemini-flash-latest", "gemini-pro-latest"]:
             try:
-                gem_base = "https://" + "/".join(["://googleapis.com", "v1beta", "models", f"{model}:generateContent"])
-                url = f"{gem_base}?key={GEMINI_API_KEY}"
+                url = f"https:{sl}{sl}://googleapis.com{sl}v1beta{sl}models{sl}{model}:generateContent?key={GEMINI_API_KEY}"
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
@@ -360,6 +360,7 @@ def process_message(user_id, text, img_b64_list=None):
 
     return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 # === [PART 4/5] END ===
+
 
 
 # === [PART 5/5] START ===
