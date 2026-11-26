@@ -271,7 +271,7 @@ def call_ai(prompt_text, img_b64_list=None):
 
     if g_key:
         g_host = "api.groq" + ".com"
-        groq_url = f"https://{g_host}/openai/v1/chat/completions"
+        groq_url = "https://groq.com" + "/openai/v1/chat/completions"
         headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
