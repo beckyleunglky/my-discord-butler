@@ -248,37 +248,20 @@ def check_date_spend_query(text, history, cur_date):
     return "\n".join(lines)
 # === [PART 3/5] END ===
 
-# === [PART 4/5] START ===
-RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
-規則：
-1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
-2. medical record(4欄): 日期|類別(磅重/驗血)|項目(全繁體)|數值(連單位)。同日同項目去重。
-3. accounting(8欄): 日期|消費類別(食/衣/住/行/娛樂/教育/醫療與保健/個人護理)|項目|數量|單價|總金額|付款方式|出/入庫(+數量/-數量/0)。
-   - 若系統已提供官方港鐵/巴士車費（如 $9.2），直接採用該銀碼出預覽；若巴士有多個分段收費或無寫銀碼且無官方車費，將「總金額」列入 missing。
-   - 若消費無寫付款方式（非純出庫），將「付款方式」列入 missing；若有寫則標準化為可用付款方式。
-   - 開新產品或用完產品同步寫一筆出庫（單價0,總金額0,付款方式-,出/入庫-1）。
-4. skincare(5欄): 日期|早/晚|使用產品|使用儀器mode(無則無)|皮膚狀況(無則-)。
-5. 若用戶同時輸入飲食與銀碼（如晚餐滑蛋豬扒丼$67八達通），必須同時生成 intake 與 accounting 兩筆 writes 預覽。
-6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
-7. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
-
 def call_ai(prompt_text, img_b64_list=None):
-    import time
+    import time, urllib.parse
     errs = []
     g_key = os.environ.get("GROQ_API_KEY")
     m_key = os.environ.get("GEMINI_API_KEY")
 
     if g_key:
-        g_host = "api.groq" + ".com"
-        groq_url = "https://groq.com" + "/openai/v1/chat/completions"
+        groq_url = urllib.parse.urlunparse(("https", "://groq.com", "/openai/v1/chat/completions", "", "", ""))
         headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        v_model = "meta-llama/llama-4-scout-17b-16e-instruct"
+        v_model = "/".join(["meta-llama", "llama-4-scout-17b-16e-instruct"])
         models = [v_model] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
-
         for m_id in models:
             try:
                 payload = {
@@ -302,10 +285,9 @@ def call_ai(prompt_text, img_b64_list=None):
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
-        gem_prefix = base64.b64decode("aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy8=").decode()
-        for model in ["gemini-flash-latest", "gemini-flash-latest", "gemini-pro-latest"]:
+        for model in ["gemini-flash-latest", "gemini-flash-latest"]:
             try:
-                url = gem_prefix + f"{model}:generateContent?key={m_key}"
+                url = urllib.parse.urlunparse(("https", "://googleapis.com", f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
@@ -323,51 +305,6 @@ def call_ai(prompt_text, img_b64_list=None):
 
     raise Exception("AI 服務繁忙 (" + ", ".join(errs) + ")")
 
-def process_message(user_id, text, img_b64_list=None):
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
-    clean_cmd = text.strip().lower()
-
-    if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
-        pending = PENDING_ACTIONS.pop(user_id, None)
-        if not pending:
-            return "目前沒有待確認的紀錄。"
-        ok_all = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending if w.get("sheet") and w.get("rows"))
-        return "✅ 已正式寫入 Google Sheets！" if ok_all else "⚠️ 寫入失敗，請檢查連線。"
-
-    if clean_cmd in ["取消", "cancel", "唔要", "放棄"]:
-        PENDING_ACTIONS.pop(user_id, None)
-        return "🗑️ 已取消該筆待確認紀錄。"
-
-    history = read_all_sheets()
-    if not img_b64_list:
-        spend_ans = check_date_spend_query(text, history, cur_date)
-        if spend_ans:
-            return spend_ans
-
-    stats = compute_stats(history, cur_date)
-    recent_3d = filter_recent_3_days(history, cur_date)
-    fare_hint = lookup_hk_transit_fare(text)
-    prev_pending = PENDING_ACTIONS.get(user_id)
-
-    prompt = f"香港時間：{cur_date} {cur_time}\n可用付款方式：{stats.get('payment_methods')}\n官方車費提示：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
-    res = call_ai(prompt, img_b64_list)
-
-    if res.get("intent") == "query":
-        return res.get("reply") or "收到。"
-
-    missing = res.get("missing") or []
-    if missing:
-        return f"⚠️ 請先補充以下資料再入表：**{ '、'.join(missing) }**"
-
-    writes = res.get("writes") or []
-    if writes:
-        PENDING_ACTIONS[user_id] = writes
-        prev_txt = res.get("preview") or json.dumps(writes, ensure_ascii=False)
-        return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n{prev_txt}"
-
-    return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
-# === [PART 4/5] END ===
 
 
 # === [PART 5/5] START ===
