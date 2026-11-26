@@ -362,7 +362,6 @@ def process_message(user_id, text, img_b64_list=None):
 # === [PART 4/5] END ===
 
 
-
 # === [PART 5/5] START ===
 HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>私人生活總管</title><style>
