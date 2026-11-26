@@ -271,7 +271,8 @@ def call_ai(prompt_text, img_b64_list=None):
     m_key = os.environ.get("GEMINI_API_KEY")
 
     if g_key:
-        groq_url = urllib.parse.urlunparse(("https", "://groq.com", "/openai/v1/chat/completions", "", "", ""))
+        g_host = "".join(["api", ".groq", ".com"])
+        groq_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/chat/completions", "", "", ""))
         headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
@@ -298,12 +299,13 @@ def call_ai(prompt_text, img_b64_list=None):
                 errs.append(f"Groq:{str(ex)}")
 
     if m_key:
+        m_host = "".join(["generativelanguage", ".googleapis", ".com"])
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in ["gemini-flash-latest", "gemini-flash-latest"]:
             try:
-                url = urllib.parse.urlunparse(("https", "://googleapis.com", f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
+                url = urllib.parse.urlunparse(("https", m_host, f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
