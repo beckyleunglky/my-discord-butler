@@ -259,18 +259,46 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
    - 若消費無寫付款方式（非純出庫），將「付款方式」列入 missing；若有寫則標準化為可用付款方式。
    - 開新產品或用完產品同步寫一筆出庫（單價0,總金額0,付款方式-,出/入庫-1）。
 4. skincare(5欄): 日期|早/晚|使用產品|使用儀器mode(無則無)|皮膚狀況(無則-)。
-5. 若用戶在修改剛才預覽內容（如「金額改9.2」），結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
-6. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
+5. 若用戶同時輸入飲食與銀碼（如晚餐滑蛋豬扒丼$67八達通），必須同時生成 intake 與 accounting 兩筆 writes 預覽。
+6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
+7. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
 
 def call_ai(prompt_text, img_b64_list=None):
-    if GEMINI_API_KEY and img_b64_list:
+    errs = []
+    if GROQ_API_KEY:
+        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+        content = [{"type": "text", "text": prompt_text}]
+        for item in (img_b64_list or []):
+            content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
+        models = ["meta-llama/llama-4-scout-17b-16e-instruct"] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        for m_id in models:
+            try:
+                payload = {
+                    "model": m_id,
+                    "messages": [{"role": "system", "content": RECORD_PROMPT}, {"role": "user", "content": content if img_b64_list else prompt_text}],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.1
+                }
+                r = requests.post("https://groq.com", headers=headers, json=payload, timeout=20)
+                if r.status_code == 200:
+                    raw = r.json().get("choices", [{}]).pop(0).get("message", {}).get("content", "")
+                    s, e = raw.find("{"), raw.rfind("}")
+                    if s != -1 and e > s:
+                        return json.loads(raw[s:e+1])
+                else:
+                    errs.append(f"Groq({m_id}):{r.status_code}")
+            except Exception as ex:
+                errs.append(f"Groq:{str(ex)}")
+
+    if GEMINI_API_KEY:
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
-        for item in img_b64_list:
+        for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in ["gemini-flash-latest", "gemini-pro-latest"]:
             try:
                 url = f"https://googleapis.com{model}:generateContent?key={GEMINI_API_KEY}"
-                r = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=25)
+                body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
+                r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
                     cands = r.json().get("candidates", [])
                     if cands:
@@ -278,26 +306,12 @@ def call_ai(prompt_text, img_b64_list=None):
                         s, e = txt.find("{"), txt.rfind("}")
                         if s != -1 and e > s:
                             return json.loads(txt[s:e+1])
-            except Exception:
-                continue
+                else:
+                    errs.append(f"Gemini({model}):{r.status_code}")
+            except Exception as ex:
+                errs.append(f"Gemini:{str(ex)}")
 
-    if GROQ_API_KEY:
-        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-        content = [{"type": "text", "text": prompt_text}]
-        for item in (img_b64_list or []):
-            content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        model_id = "meta-llama/llama-4-scout-17b-16e-instruct" if img_b64_list else "llama-3.3-70b-versatile"
-        payload = {
-            "model": model_id,
-            "messages": [{"role": "system", "content": RECORD_PROMPT}, {"role": "user", "content": content if img_b64_list else prompt_text}],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.1
-        }
-        r = requests.post("https://groq.com", headers=headers, json=payload, timeout=25)
-        if r.status_code == 200:
-            raw = r.json()["choices"].pop(0)["message"]["content"]
-            return json.loads(raw)
-    raise Exception("AI 服務暫時繁忙，請稍後再試")
+    raise Exception("AI 服務繁忙 (" + ", ".join(errs) + ")")
 
 def process_message(user_id, text, img_b64_list=None):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
@@ -344,6 +358,7 @@ def process_message(user_id, text, img_b64_list=None):
 
     return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 # === [PART 4/5] END ===
+
 
 
 # === [PART 5/5] START ===
