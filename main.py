@@ -1,5 +1,5 @@
 # === [PART 1/5] START ===
-import os, re, json, base64, threading, itertools
+import os, re, json, base64, threading, itertools, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz, requests
@@ -16,7 +16,6 @@ APP_PIN = os.environ.get("APP_PIN", "1234")
 app = Flask(__name__)
 WRITE_LOCK = threading.Lock()
 PENDING_ACTIONS = {}
-_FARE_CACHE = {"mtr": None, "bus": None}
 
 PAYMENT_METHODS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
 SIMP_TO_TRAD = {
@@ -25,27 +24,10 @@ SIMP_TO_TRAD = {
     "体年龄": "體年齡", "去脂体重": "去脂體重", "皮下脂肪率": "皮下脂肪率", "骨骼肌率": "骨骼肌率",
     "蛋白质": "蛋白質", "体重": "體重", "肌肉量": "肌肉量", "脂肪量": "脂肪量", "骨量": "骨量", "心率": "心率"
 }
-MTR_ZH_EN = {
-    "葵興": "Kwai Hing", "葵芳": "Kwai Fong", "荔景": "Lai King", "美孚": "Mei Foo",
-    "荔枝角": "Lai Chi Kok", "長沙灣": "Cheung Sha Wan", "深水埗": "Sham Shui Po",
-    "太子": "Prince Edward", "旺角": "Mong Kok", "油麻地": "Yau Ma Tei", "佐敦": "Jordan",
-    "尖沙咀": "Tsim Sha Tsui", "金鐘": "Admiralty", "中環": "Central", "荃灣": "Tsuen Wan",
-    "大窩口": "Tai Wo Hau", "石硤尾": "Shek Kip Mei", "九龍塘": "Kowloon Tong",
-    "樂富": "Lok Fu", "黃大仙": "Wong Tai Sin", "鑽石山": "Diamond Hill", "彩虹": "Choi Hung",
-    "九龍灣": "Kowloon Bay", "牛頭角": "Ngau Tau Kok", "觀塘": "Kwun Tong", "藍田": "Lam Tin",
-    "油塘": "Yau Tong", "調景嶺": "Tiu Keng Leng", "將軍澳": "Tseung Kwan O",
-    "灣仔": "Wan Chai", "銅鑼灣": "Causeway Bay", "天后": "Tin Hau", "炮台山": "Fortress Hill",
-    "北角": "North Point", "鰂魚涌": "Quarry Bay", "太古": "Tai Koo", "西灣河": "Sai Wan Ho",
-    "筲箕灣": "Shau Kei Wan", "杏花邨": "Heng Fa Chuen", "柴灣": "Chai Wan",
-    "紅磡": "Hung Hom", "沙田": "Sha Tin", "大圍": "Tai Wai", "大埔墟": "Tai Po Market",
-    "粉嶺": "Fanling", "上水": "Sheung Shui", "元朗": "Yuen Long", "屯門": "Tuen Mun",
-    "南昌": "Nam Cheong", "奧運": "Olympic", "九龍": "Kowloon", "香港": "Hong Kong", "東涌": "Tung Chung"
-}
 # === [PART 1/5] END ===
 
-# === [PART 2/5] START ===
-import urllib.parse
 
+# === [PART 2/5] START ===
 def col(row, idx):
     return next(itertools.islice(row, idx, idx + 1), "")
 
@@ -70,45 +52,16 @@ def parse_num(val):
     m = re.search(r"[-+]?[\d.]+", str(val))
     return float(m.group()) if m else 0.0
 
-def lookup_hk_transit_fare(text):
-    try:
-        if any(k in text for k in ["地鐵", "港鐵", "MTR", "mtr", "站"]):
-            matched = [(zh, en) for zh, en in MTR_ZH_EN.items() if zh in text]
-            if len(matched) >= 2:
-                if _FARE_CACHE["mtr"] is None:
-                    mtr_host = "".join(["opendata", ".mtr", ".com", ".hk"])
-                    mtr_url = urllib.parse.urlunparse(("https", mtr_host, "/data/mtr_lines_fares.csv", "", "", ""))
-                    r = requests.get(mtr_url, timeout=10)
-                    _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
-                p1, p2 = itertools.islice(matched, 0, 2)
-                zh1, en1 = p1
-                zh2, en2 = p2
-                e1, e2 = en1.lower().replace(" ", ""), en2.lower().replace(" ", "")
-                for line in itertools.islice(_FARE_CACHE["mtr"], 1, None):
-                    c = [x.strip().strip('"') for x in line.split(",")]
-                    s1 = col(c, 0).lower().replace(" ", "")
-                    s2 = col(c, 2).lower().replace(" ", "")
-                    fare = col(c, 4)
-                    if {s1, s2} == {e1, e2} and fare:
-                        return f"港鐵官方成人八達通車費（{zh1}↔{zh2}）：${fare}"
-        m = re.search(r"\b([A-Za-z]?\d{1,3}[A-Za-z]?)\b", text)
-        if m and any(k in text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
-            route = m.group(1).upper()
-            if _FARE_CACHE["bus"] is None:
-                bus_host = "".join(["static", ".data", ".gov", ".hk"])
-                bus_url = urllib.parse.urlunparse(("https", bus_host, "/td/routes-fares-geojson/JSON_BUS.json", "", "", ""))
-                r = requests.get(bus_url, timeout=10)
-                _FARE_CACHE["bus"] = r.json().get("features", [])
-            fares = sorted({
-                str(f.get("properties", {}).get("FULL_FARE", ""))
-                for f in _FARE_CACHE["bus"]
-                if str(f.get("properties", {}).get("ROUTE_NAMEE", "")).upper() == route
-            })
-            fares = [x for x in fares if x]
-            if fares:
-                return f"運輸署官方 {route} 號巴士成人正價（視乎方向/分段）：${' / $'.join(fares)}"
-    except Exception:
-        pass
+def lookup_saved_fare(text, history):
+    clean_in = re.sub(r"(\d{1,2}月\d{1,2}[日號]?|\d{1,2}[:：點時]\d{0,2}|八達通|現金|地鐵|港鐵|巴士|小巴|的士|[，,。.\s])", "", text)
+    if len(clean_in) < 2:
+        return ""
+    for r in reversed(history.get("accounting", [])):
+        if isinstance(r, list) and len(r) >= 6 and str(col(r, 1)).strip() == "行":
+            hist_item = str(col(r, 2)).strip()
+            amt = parse_num(col(r, 5))
+            if amt > 0 and clean_in in hist_item.replace(" ", ""):
+                return f"常用車資記憶（{hist_item}）：${amt}"
     return ""
 
 def fetch_sheet(name):
@@ -267,7 +220,7 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
 2. medical record(4欄): 日期|類別(磅重/驗血)|項目(全繁體)|數值(連單位)。同日同項目去重。
 3. accounting(8欄): 日期|消費類別(食/衣/住/行/娛樂/教育/醫療與保健/個人護理)|項目|數量|單價|總金額|付款方式|出/入庫(+數量/-數量/0)。
-   - 若系統已提供官方港鐵/巴士車費（如 $9.2），直接採用該銀碼出預覽；若巴士有多個分段收費或無寫銀碼且無官方車費，將「總金額」列入 missing。
+   - 若系統已提供「常用車資記憶」（如 $9.2），直接採用該銀碼出預覽；若無寫銀碼且無常用車資記憶，將「總金額」列入 missing。
    - 若消費無寫付款方式（非純出庫），將「付款方式」列入 missing；若有寫則標準化為可用付款方式。
    - 開新產品或用完產品同步寫一筆出庫（單價0,總金額0,付款方式-,出/入庫-1）。
 4. skincare(5欄): 日期|早/晚|使用產品|使用儀器mode(無則無)|皮膚狀況(無則-)。
@@ -309,7 +262,7 @@ def get_live_gemini_models(m_host, m_key):
     return ["gemini-flash-latest"]
 
 def call_ai(prompt_text, img_b64_list=None):
-    import time, urllib.parse
+    import time
     errs = []
     g_key = os.environ.get("GROQ_API_KEY")
     m_key = os.environ.get("GEMINI_API_KEY")
@@ -389,17 +342,10 @@ def process_message(user_id, text, img_b64_list=None):
 
     stats = compute_stats(history, cur_date)
     recent_3d = filter_recent_3_days(history, cur_date)
-    fare_hint = lookup_hk_transit_fare(text)
-    if fare_hint and "$" in fare_hint and "港鐵" in fare_hint:
-        f_val = fare_hint.split("$").pop().strip()
-        pay_m = "八達通" if "八達通" in text else ("現金" if "現金" in text else "")
-        if not pay_m:
-            return "⚠️ 請先補充以下資料再入表：**付款方式**"
-        PENDING_ACTIONS[user_id] = [{"sheet": "accounting", "rows": [[cur_date, "行", text, 1, f_val, f_val, pay_m, 0]]}]
-        return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n• [記帳] {cur_date} | 行 | {text} x1 | 總額 ${f_val} | {pay_m} | 庫存 0"
-
+    fare_hint = lookup_saved_fare(text, history)
     prev_pending = PENDING_ACTIONS.get(user_id)
-    prompt = f"香港時間：{cur_date} {cur_time}\n可用付款方式：{stats.get('payment_methods')}\n官方車費提示：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
+
+    prompt = f"香港時間：{cur_date} {cur_time}\n可用付款方式：{stats.get('payment_methods')}\n常用車資記憶：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
     res = call_ai(prompt, img_b64_list)
 
     if res.get("intent") == "query":
@@ -419,7 +365,6 @@ def process_message(user_id, text, img_b64_list=None):
                 pretty.append(f"• [{sh}] " + " | ".join(str(x) for x in r))
         prev_txt = "\n".join(pretty)
         return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n{prev_txt}"
-
 
     return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 # === [PART 4/5] END ===
