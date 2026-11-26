@@ -278,25 +278,17 @@ def call_ai(prompt_text, img_b64_list=None):
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
         v_model = "/".join(["meta-llama", "llama-4-scout-17b-16e-instruct"])
-        models = [v_model] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
-        for m_id in models:
+               models = [v_model]
+        if not img_b64_list:
             try:
-                payload = {
-                    "model": m_id,
-                    "messages": [{"role": "system", "content": RECORD_PROMPT}, {"role": "user", "content": content if img_b64_list else prompt_text}],
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.1
-                }
-                r = requests.post(groq_url, headers=headers, json=payload, timeout=20)
-                if r.status_code == 200:
-                    raw = r.json().get("choices", [{}]).pop(0).get("message", {}).get("content", "")
-                    s, e = raw.find("{"), raw.rfind("}")
-                    if s != -1 and e > s:
-                        return json.loads(raw[s:e+1])
-                else:
-                    errs.append(f"Groq({m_id}):{r.status_code}")
-            except Exception as ex:
-                errs.append(f"Groq:{str(ex)}")
+                m_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/models", "", "", ""))
+                mr = requests.get(m_url, headers=headers, timeout=10)
+                if mr.status_code == 200:
+                    live = [x.get("id", "") for x in mr.json().get("data", []) if x.get("id") and "whisper" not in x.get("id", "") and "guard" not in x.get("id", "") and "tts" not in x.get("id", "")]
+                    preferred = [m for m in live if "70b" in m or "llama-4" in m or "qwen" in m] + live
+                    models = list(dict.fromkeys(preferred))
+            except Exception:
+                models = ["llama-3.3-70b-versatile"]
 
     if m_key:
         m_host = "".join(["generativelanguage", ".googleapis", ".com"])
