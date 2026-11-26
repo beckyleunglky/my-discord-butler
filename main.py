@@ -248,6 +248,7 @@ def check_date_spend_query(text, history, cur_date):
     return "\n".join(lines)
 # === [PART 3/5] END ===
 
+
 # === [PART 4/5] START ===
 RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
@@ -265,10 +266,12 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 
 def call_ai(prompt_text, img_b64_list=None):
     errs = []
-    sl = chr(47)
-    if _API_KEY:
+    g_key = os.environ.get("GROQ_API_KEY")
+    m_key = os.environ.get("GEMINI_API_KEY")
+
+    if g_key:
         groq_url = "https://" + "api.groq" + ".com/openai/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
+        headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
@@ -292,13 +295,13 @@ def call_ai(prompt_text, img_b64_list=None):
             except Exception as ex:
                 errs.append(f"Groq:{str(ex)}")
 
-    if GEMINI_API_KEY:
+    if m_key:
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in ["gemini-flash-latest", "gemini-pro-latest"]:
             try:
-                url = "https://" + "generativelanguage.googleapis" + ".com/v1beta/models/" + model + f":generateContent?key={GEMINI_API_KEY}"
+                url = "https://" + "generativelanguage.googleapis" + ".com/v1beta/models/" + model + f":generateContent?key={m_key}"
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
@@ -360,6 +363,7 @@ def process_message(user_id, text, img_b64_list=None):
 
     return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 # === [PART 4/5] END ===
+
 
 
 # === [PART 5/5] START ===
