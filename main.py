@@ -4,10 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import pytz, requests
 from flask import Flask, request, jsonify, render_template_string
-from nacl.signing import VerifyKey
-from nacl.exceptions import BadSignatureError
 
-DISCORD_PUBLIC_KEY = os.environ.get("DISCORD_PUBLIC_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
@@ -446,62 +443,6 @@ def api_chat():
         return jsonify({"reply": rep})
     except Exception as e:
         return jsonify({"reply": f"⚠️ {str(e)}"})
-
-def bg_discord(data):
-    app_id, token = data.get("application_id"), data.get("token")
-    url = f"https://discord.com{app_id}/{token}"
-    opts = data.get("data", {}).get("options", [])
-    resolved = data.get("data", {}).get("resolved", {}).get("attachments", {})
-    txt, imgs = "", []
-    for o in opts:
-        if o.get("name") == "text":
-            txt = str(o.get("value", "")).strip()
-        elif str(o.get("name", "")).startswith("image"):
-            info = resolved.get(o.get("value"), {})
-            if info.get("url"):
-                r = requests.get(info.get("url"), timeout=15)
-                imgs.append({"mime": r.headers.get("Content-Type", "image/jpeg").split(";").pop(0), "data": base64.b64encode(r.content).decode()})
-    try:
-        rep = process_message("discord_user", txt, imgs)
-    except Exception as e:
-        rep = f"⚠️ {str(e)}"
-    full_msg = f"> {txt}\n{rep}" if txt else rep
-    safe_msg = "".join(itertools.islice(full_msg, 0, 1950))
-    requests.post(url, json={"content": safe_msg})
-
-@app.route("/setup")
-def setup_commands():
-    app_id, bot_token = os.environ.get("DISCORD_APP_ID"), os.environ.get("DISCORD_TOKEN")
-    if not app_id or not bot_token:
-        return "Missing credentials", 400
-    cmds = [
-        {"name": "t", "description": "文字記錄或查詢", "integration_types": list(range(2)), "contexts": list(range(3)), "options": [{"name": "text", "description": "直接打字", "type": 3, "required": True}]},
-        {"name": "p", "description": "上傳相片(最多3張)", "integration_types": list(range(2)), "contexts": list(range(3)), "options": [
-            {"name": "image", "description": "第1張相", "type": 11, "required": True},
-            {"name": "image2", "description": "第2張相(可選)", "type": 11, "required": False},
-            {"name": "image3", "description": "第3張相(可選)", "type": 11, "required": False},
-            {"name": "text", "description": "補充說明(可選)", "type": 3, "required": False}
-        ]}
-    ]
-    r = requests.put(f"https://discord.com{app_id}/commands", headers={"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"}, json=cmds)
-    return jsonify({"status": r.status_code, "resp": r.json()})
-
-@app.route("/interactions", methods=["POST"])
-def interactions():
-    sig, ts, body = request.headers.get("X-Signature-Ed25519"), request.headers.get("X-Signature-Timestamp"), request.data.decode("utf-8")
-    if not sig or not ts or not DISCORD_PUBLIC_KEY:
-        return "Invalid", 401
-    try:
-        VerifyKey(bytes.fromhex(DISCORD_PUBLIC_KEY)).verify(f"{ts}{body}".encode(), bytes.fromhex(sig))
-    except BadSignatureError:
-        return "Bad sig", 401
-    data = request.json
-    if data.get("type") == 1:
-        return jsonify({"type": 1})
-    if data.get("type") == 2:
-        threading.Thread(target=bg_discord, args=(data,), daemon=True).start()
-        return jsonify({"type": 5})
-    return jsonify({"type": 1})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
