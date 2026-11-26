@@ -78,15 +78,18 @@ def lookup_hk_transit_fare(text):
                 if _FARE_CACHE["mtr"] is None:
                     mtr_host = "".join(["opendata", ".mtr", ".com", ".hk"])
                     mtr_url = urllib.parse.urlunparse(("https", mtr_host, "/data/mtr_lines_fares.csv", "", "", ""))
-                    r = requests.get(mtr_url, timeout=8)
+                    r = requests.get(mtr_url, timeout=10)
                     _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
                 p1, p2 = itertools.islice(matched, 0, 2)
                 zh1, en1 = p1
                 zh2, en2 = p2
+                e1, e2 = en1.lower().replace(" ", ""), en2.lower().replace(" ", "")
                 for line in itertools.islice(_FARE_CACHE["mtr"], 1, None):
-                    c = [x.strip() for x in line.split(",")]
-                    s1, s2, fare = col(c, 0), col(c, 2), col(c, 4)
-                    if {s1.lower(), s2.lower()} == {en1.lower(), en2.lower()} and fare:
+                    c = [x.strip().strip('"') for x in line.split(",")]
+                    s1 = col(c, 0).lower().replace(" ", "")
+                    s2 = col(c, 2).lower().replace(" ", "")
+                    fare = col(c, 4)
+                    if {s1, s2} == {e1, e2} and fare:
                         return f"港鐵官方成人八達通車費（{zh1}↔{zh2}）：${fare}"
         m = re.search(r"\b([A-Za-z]?\d{1,3}[A-Za-z]?)\b", text)
         if m and any(k in text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
@@ -409,8 +412,14 @@ def process_message(user_id, text, img_b64_list=None):
     writes = res.get("writes") or []
     if writes:
         PENDING_ACTIONS[user_id] = writes
-        prev_txt = res.get("preview") or json.dumps(writes, ensure_ascii=False)
+        pretty = []
+        for w in writes:
+            sh = w.get("sheet", "")
+            for r in w.get("rows", []):
+                pretty.append(f"• [{sh}] " + " | ".join(str(x) for x in r))
+        prev_txt = "\n".join(pretty)
         return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n{prev_txt}"
+
 
     return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 # === [PART 4/5] END ===
