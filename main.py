@@ -270,13 +270,15 @@ def call_ai(prompt_text, img_b64_list=None):
     m_key = os.environ.get("GEMINI_API_KEY")
 
     if g_key:
-        groq_url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
+        g_host = "api.groq" + ".com"
+        groq_url = f"https://{g_host}/openai/v1/chat/completions"
         headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        v_model = base64.b64decode("bWV0YS1sbGFtYS9sbGFtYS00LXNjb3V0LTE3Yi0xNmUtaW5zdHJ1Y3Q=").decode()
+        v_model = "meta-llama/llama-4-scout-17b-16e-instruct"
         models = [v_model] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+
         for m_id in models:
             try:
                 payload = {
