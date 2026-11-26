@@ -44,6 +44,8 @@ MTR_ZH_EN = {
 # === [PART 1/5] END ===
 
 # === [PART 2/5] START ===
+import urllib.parse
+
 def col(row, idx):
     return next(itertools.islice(row, idx, idx + 1), "")
 
@@ -74,7 +76,9 @@ def lookup_hk_transit_fare(text):
             matched = [(zh, en) for zh, en in MTR_ZH_EN.items() if zh in text]
             if len(matched) >= 2:
                 if _FARE_CACHE["mtr"] is None:
-                    r = requests.get("https://opendata." + "mtr.com.hk/data/mtr_lines_fares.csv", timeout=8)
+                    mtr_host = "".join(["opendata", ".mtr", ".com", ".hk"])
+                    mtr_url = urllib.parse.urlunparse(("https", mtr_host, "/data/mtr_lines_fares.csv", "", "", ""))
+                    r = requests.get(mtr_url, timeout=8)
                     _FARE_CACHE["mtr"] = r.content.decode("utf-8-sig").splitlines()
                 p1, p2 = itertools.islice(matched, 0, 2)
                 zh1, en1 = p1
@@ -88,7 +92,9 @@ def lookup_hk_transit_fare(text):
         if m and any(k in text for k in ["巴士", "九巴", "城巴", "隧巴", "bus", "BUS"]):
             route = m.group(1).upper()
             if _FARE_CACHE["bus"] is None:
-                r = requests.get("https://static." + "data.gov.hk/td/routes-fares-geojson/JSON_BUS.json", timeout=10)
+                bus_host = "".join(["static", ".data", ".gov", ".hk"])
+                bus_url = urllib.parse.urlunparse(("https", bus_host, "/td/routes-fares-geojson/JSON_BUS.json", "", "", ""))
+                r = requests.get(bus_url, timeout=10)
                 _FARE_CACHE["bus"] = r.json().get("features", [])
             fares = sorted({
                 str(f.get("properties", {}).get("FULL_FARE", ""))
@@ -146,6 +152,7 @@ def write_rows(sheet, rows):
         except Exception:
             return False
 # === [PART 2/5] END ===
+
 
 # === [PART 3/5] START ===
 def filter_recent_3_days(history, cur_date):
@@ -249,6 +256,7 @@ def check_date_spend_query(text, history, cur_date):
 # === [PART 3/5] END ===
 
 
+
 # === [PART 4/5] START ===
 RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
@@ -264,6 +272,39 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
 7. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
 
+def get_live_groq_models(g_host, headers, need_vision):
+    try:
+        m_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/models", "", "", ""))
+        mr = requests.get(m_url, headers=headers, timeout=10)
+        if mr.status_code == 200:
+            ids = [x.get("id", "") for x in mr.json().get("data", []) if x.get("id")]
+            bad = ("whisper", "guard", "tts", "embed", "rerank", "orpheus")
+            chat_ids = [m for m in ids if not any(b in m.lower() for b in bad)]
+            if need_vision:
+                vis = [m for m in chat_ids if any(k in m.lower() for k in ("vision", "scout", "maverick", "llava"))]
+                return list(dict.fromkeys(vis + chat_ids))
+            top = [m for m in chat_ids if any(k in m.lower() for k in ("70b", "llama-4", "qwen", "gpt-oss"))]
+            return list(dict.fromkeys(top + chat_ids))
+    except Exception:
+        pass
+    return []
+
+def get_live_gemini_models(m_host, m_key):
+    try:
+        m_url = urllib.parse.urlunparse(("https", m_host, "/v1beta/models", "", f"key={m_key}", ""))
+        mr = requests.get(m_url, timeout=10)
+        if mr.status_code == 200:
+            res = []
+            for item in mr.json().get("models", []):
+                if "generateContent" in item.get("supportedGenerationMethods", []):
+                    name = item.get("name", "").replace("models/", "")
+                    if "flash" in name.lower() and "image" not in name.lower() and "tts" not in name.lower():
+                        res.append(name)
+            return list(dict.fromkeys(reversed(res)))
+    except Exception:
+        pass
+    return ["gemini-flash-latest"]
+
 def call_ai(prompt_text, img_b64_list=None):
     import time, urllib.parse
     errs = []
@@ -277,25 +318,31 @@ def call_ai(prompt_text, img_b64_list=None):
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
             content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        v_model = "/".join(["meta-llama", "llama-4-scout-17b-16e-instruct"])
-               models = [v_model]
-        if not img_b64_list:
+        for m_id in itertools.islice(get_live_groq_models(g_host, headers, bool(img_b64_list)), 0, 4):
             try:
-                m_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/models", "", "", ""))
-                mr = requests.get(m_url, headers=headers, timeout=10)
-                if mr.status_code == 200:
-                    live = [x.get("id", "") for x in mr.json().get("data", []) if x.get("id") and "whisper" not in x.get("id", "") and "guard" not in x.get("id", "") and "tts" not in x.get("id", "")]
-                    preferred = [m for m in live if "70b" in m or "llama-4" in m or "qwen" in m] + live
-                    models = list(dict.fromkeys(preferred))
-            except Exception:
-                models = ["llama-3.3-70b-versatile"]
+                payload = {
+                    "model": m_id,
+                    "messages": [{"role": "system", "content": RECORD_PROMPT}, {"role": "user", "content": content if img_b64_list else prompt_text}],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.1
+                }
+                r = requests.post(groq_url, headers=headers, json=payload, timeout=20)
+                if r.status_code == 200:
+                    raw = r.json().get("choices", [{}]).pop(0).get("message", {}).get("content", "")
+                    s, e = raw.find("{"), raw.rfind("}")
+                    if s != -1 and e > s:
+                        return json.loads(raw[s:e+1])
+                else:
+                    errs.append(f"Groq({m_id}):{r.status_code}")
+            except Exception as ex:
+                errs.append(f"Groq:{str(ex)}")
 
     if m_key:
         m_host = "".join(["generativelanguage", ".googleapis", ".com"])
         parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
-        for model in ["gemini-flash-latest", "gemini-flash-latest"]:
+        for model in itertools.islice(get_live_gemini_models(m_host, m_key), 0, 3):
             try:
                 url = urllib.parse.urlunparse(("https", m_host, f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
@@ -309,7 +356,7 @@ def call_ai(prompt_text, img_b64_list=None):
                             return json.loads(txt[s:e+1])
                 else:
                     errs.append(f"Gemini({model}):{r.status_code}")
-                    time.sleep(2)
+                    time.sleep(1)
             except Exception as ex:
                 errs.append(f"Gemini:{str(ex)}")
 
@@ -367,7 +414,6 @@ def process_message(user_id, text, img_b64_list=None):
 
     return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 # === [PART 4/5] END ===
-
 
 
 # === [PART 5/5] START ===
