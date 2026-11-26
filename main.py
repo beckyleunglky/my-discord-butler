@@ -266,12 +266,13 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 def call_ai(prompt_text, img_b64_list=None):
     import time
     errs = []
+    proto = "https" + chr(58) + chr(47) + chr(47)
     sl = chr(47)
     g_key = os.environ.get("GROQ_API_KEY")
     m_key = os.environ.get("GEMINI_API_KEY")
 
     if g_key:
-        groq_url = "https:" + sl + sl + "://groq.com" + sl + "openai" + sl + "v1" + sl + "chat" + sl + "completions"
+        groq_url = proto + "://groq.com" + sl + "openai" + sl + "v1" + sl + "chat" + sl + "completions"
         headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
         content = [{"type": "text", "text": prompt_text}]
         for item in (img_b64_list or []):
@@ -302,7 +303,7 @@ def call_ai(prompt_text, img_b64_list=None):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in ["gemini-flash-latest", "gemini-flash-latest", "gemini-pro-latest"]:
             try:
-                url = "https:" + sl + sl + "://googleapis.com" + sl + "v1beta" + sl + "models" + sl + model + f":generateContent?key={m_key}"
+                url = proto + "://googleapis.com" + sl + "v1beta" + sl + "models" + sl + model + f":generateContent?key={m_key}"
                 body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
