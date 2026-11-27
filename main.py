@@ -75,7 +75,7 @@ def fetch_sheet(name):
     return name, []
 
 def read_all_sheets():
-    sheets = ["intake", "medical record", "accounting", "skincare"]
+    sheets = ["intake", "medical record", "accounting", "skincare", "chat_logs"]
     with ThreadPoolExecutor(max_workers=4) as ex:
         return dict(ex.map(fetch_sheet, sheets))
 
@@ -208,9 +208,7 @@ def check_date_spend_query(text, history, cur_date):
     return "\n".join(lines)
 # === [PART 3/5] END ===
 
-
-
-# === [PART 4/5] START ===
+# === [PART 4A/5] START ===
 RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
 規則：
@@ -224,6 +222,43 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 5. 若用戶同時輸入飲食與銀碼（如晚餐滑蛋豬扒丼$67八達通），必須同時生成 intake 與 accounting 兩筆 writes 預覽。
 6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
 7. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
+
+CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人顧問兼助手（唯讀模式：你只會讀取用戶 Google Sheets 數據作參考，絕對不會寫入或修改任何表格）。
+嚴格輸出純 JSON：{"reply": "你的回覆"}
+要求：
+1. 若系統有提供「專屬 Project 人設/目標」，優先按該角色與目標協助用戶；否則以貼心、自然、地道、有人情味嘅香港廣東話陪用戶傾計、分析或給建議。
+2. 善用系統提供嘅全表統計、最近3日飲食/體重/開支/護膚明細同對話上下文，自然融入對話。
+3. 絕不要求用戶回覆 ok 入表。"""
+
+def load_cloud_projects():
+    _, rows = fetch_sheet("chat_logs")
+    projects = {
+        "record": {"id": "record", "name": "📝 記帳入表", "mode": "record", "persona": "", "msgs": []},
+        "advisor": {"id": "advisor", "name": "💬 傾計顧問", "mode": "chat", "persona": "貼心私人生活與健康理財顧問", "msgs": []}
+    }
+    for r in rows:
+        if not isinstance(r, list) or len(r) < 5:
+            continue
+        pid = str(col(r, 0)).strip()
+        if not pid or pid == "ProjectID":
+            continue
+        pname = str(col(r, 1)).strip() or pid
+        persona = str(col(r, 2)).strip()
+        role = str(col(r, 3)).strip()
+        content = str(col(r, 4)).strip()
+        if pid not in projects:
+            projects[pid] = {"id": pid, "name": pname, "mode": "chat", "persona": persona, "msgs": []}
+        if persona:
+            projects[pid]["persona"] = persona
+        if role in ("u", "b") and content:
+            projects[pid]["msgs"].append({"role": role, "text": content})
+    for p in projects.values():
+        p["msgs"] = list(itertools.islice(reversed(p["msgs"]), 0, 40))[::-1]
+    return projects
+
+def save_chat_turn(pid, pname, persona, role, text, ts):
+    if text:
+        write_rows("chat_logs", [[pid, pname, persona, role, text, ts]])
 
 def get_live_groq_models(g_host, headers, need_vision):
     try:
@@ -257,8 +292,10 @@ def get_live_gemini_models(m_host, m_key):
     except Exception:
         pass
     return ["gemini-flash-latest"]
+# === [PART 4A/5] END ===
 
-def call_ai(prompt_text, img_b64_list=None):
+# === [PART 4B/5] START ===
+def call_ai(prompt_text, img_b64_list=None, sys_prompt=RECORD_PROMPT):
     import time
     errs = []
     g_key = os.environ.get("GROQ_API_KEY")
@@ -275,9 +312,9 @@ def call_ai(prompt_text, img_b64_list=None):
             try:
                 payload = {
                     "model": m_id,
-                    "messages": [{"role": "system", "content": RECORD_PROMPT}, {"role": "user", "content": content if img_b64_list else prompt_text}],
+                    "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": content if img_b64_list else prompt_text}],
                     "response_format": {"type": "json_object"},
-                    "temperature": 0.1
+                    "temperature": 0.4 if sys_prompt == CHAT_ONLY_PROMPT else 0.1
                 }
                 r = requests.post(groq_url, headers=headers, json=payload, timeout=20)
                 if r.status_code == 200:
@@ -292,13 +329,13 @@ def call_ai(prompt_text, img_b64_list=None):
 
     if m_key:
         m_host = "".join(["generativelanguage", ".googleapis", ".com"])
-        parts = [{"text": RECORD_PROMPT + "\n\n" + prompt_text}]
+        parts = [{"text": sys_prompt + "\n\n" + prompt_text}]
         for item in (img_b64_list or []):
             parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
         for model in itertools.islice(get_live_gemini_models(m_host, m_key), 0, 3):
             try:
                 url = urllib.parse.urlunparse(("https", m_host, f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
-                body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
+                body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4 if sys_prompt == CHAT_ONLY_PROMPT else 0.1}}
                 r = requests.post(url, json=body, timeout=25)
                 if r.status_code == 200:
                     cands = r.json().get("candidates", [])
@@ -315,64 +352,85 @@ def call_ai(prompt_text, img_b64_list=None):
 
     raise Exception("AI 服務繁忙 (" + ", ".join(errs) + ")")
 
-def process_message(user_id, text, img_b64_list=None):
+def process_message(user_id, text, img_b64_list=None, proj=None):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
+    ts_str = f"{cur_date} {cur_time}"
+    proj = proj or {"id": "record", "name": "📝 記帳入表", "mode": "record", "persona": ""}
+    pid, pname, mode, persona = proj.get("id", "record"), proj.get("name", "📝 記帳入表"), proj.get("mode", "chat"), proj.get("persona", "")
     clean_cmd = text.strip().lower()
+
+    history = read_all_sheets()
+    stats = compute_stats(history, cur_date)
+    recent_3d = filter_recent_3_days(history, cur_date)
+
+    past_msgs = [m for m in history.get("chat_logs", []) if isinstance(m, list) and len(m) >= 5 and str(col(m, 0)).strip() == pid]
+    recent_chat = "\n".join([f"{'用戶' if col(m,3)=='u' else '助手'}: {col(m,4)}" for m in itertools.islice(reversed(past_msgs), 0, 12)][::-1])
+
+    user_disp = text or f"[傳送 {len(img_b64_list or [])} 張相片]"
+    save_chat_turn(pid, pname, persona, "u", user_disp, ts_str)
+
+    if mode == "chat":
+        prompt = f"香港時間：{ts_str}\n專屬 Project 名稱：{pname}\n專屬 Project 人設/目標：{persona}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n用戶說：{text}"
+        res = call_ai(prompt, img_b64_list, sys_prompt=CHAT_ONLY_PROMPT)
+        rep = res.get("reply") or "收到！"
+        save_chat_turn(pid, pname, persona, "b", rep, ts_str)
+        return rep
 
     if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
         pending = PENDING_ACTIONS.pop(user_id, None)
         if not pending:
-            return "目前沒有待確認的紀錄。"
-        ok_all = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending if w.get("sheet") and w.get("rows"))
-        return "✅ 已正式寫入 Google Sheets！" if ok_all else "⚠️ 寫入失敗，請檢查連線。"
+            rep = "目前沒有待確認的紀錄。"
+        else:
+            ok_all = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending if w.get("sheet") and w.get("rows"))
+            rep = "✅ 已正式寫入 Google Sheets！" if ok_all else "⚠️ 寫入失敗，請檢查連線。"
+        save_chat_turn(pid, pname, persona, "b", rep, ts_str)
+        return rep
 
     if clean_cmd in ["取消", "cancel", "唔要", "放棄"]:
         PENDING_ACTIONS.pop(user_id, None)
-        return "🗑️ 已取消該筆待確認紀錄。"
+        rep = "🗑️ 已取消該筆待確認紀錄。"
+        save_chat_turn(pid, pname, persona, "b", rep, ts_str)
+        return rep
 
-    history = read_all_sheets()
     if not img_b64_list:
         spend_ans = check_date_spend_query(text, history, cur_date)
         if spend_ans:
+            save_chat_turn(pid, pname, persona, "b", spend_ans, ts_str)
             return spend_ans
 
-    stats = compute_stats(history, cur_date)
-    recent_3d = filter_recent_3_days(history, cur_date)
     fare_hint = lookup_saved_fare(text, history)
     prev_pending = PENDING_ACTIONS.get(user_id)
-
-    prompt = f"香港時間：{cur_date} {cur_time}\n可用付款方式：{stats.get('payment_methods')}\n常用車資記憶：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
-    res = call_ai(prompt, img_b64_list)
+    prompt = f"香港時間：{ts_str}\n可用付款方式：{stats.get('payment_methods')}\n常用車資記憶：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
+    res = call_ai(prompt, img_b64_list, sys_prompt=RECORD_PROMPT)
 
     if res.get("intent") == "query":
-        return res.get("reply") or "收到。"
+        rep = res.get("reply") or "收到。"
+    elif res.get("missing"):
+        rep = f"⚠️ 請先補充以下資料再入表：**{ '、'.join(res.get('missing')) }**"
+    elif res.get("writes"):
+        PENDING_ACTIONS[user_id] = res.get("writes")
+        pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in res.get("writes") for r in w.get("rows", [])]
+        rep = f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n" + "\n".join(pretty)
+    else:
+        rep = res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
 
-    missing = res.get("missing") or []
-    if missing:
-        return f"⚠️ 請先補充以下資料再入表：**{ '、'.join(missing) }**"
+    save_chat_turn(pid, pname, persona, "b", rep, ts_str)
+    return rep
+# === [PART 4B/5] END ===
 
-    writes = res.get("writes") or []
-    if writes:
-        PENDING_ACTIONS[user_id] = writes
-        pretty = []
-        for w in writes:
-            sh = w.get("sheet", "")
-            for r in w.get("rows", []):
-                pretty.append(f"• [{sh}] " + " | ".join(str(x) for x in r))
-        prev_txt = "\n".join(pretty)
-        return f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n{prev_txt}"
-
-    return res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
-# === [PART 4/5] END ===
 
 
 # === [PART 5/5] START ===
 HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>私人生活總管</title><style>
+<title>私人生活總管 | Multi-Project</title><style>
 body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;display:flex;flex-direction:column;height:100vh}
-.top{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px;background:#1e293b;text-align:center}
-.card{background:#0f172a;padding:8px;border-radius:10px}.val{font-size:16px;font-weight:700;color:#38bdf8}.lbl{font-size:11px;color:#94a3b8}
+.top{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 12px;background:#1e293b;text-align:center}
+.card{background:#0f172a;padding:6px;border-radius:10px}.val{font-size:15px;font-weight:700;color:#38bdf8}.lbl{font-size:11px;color:#94a3b8}
+.tabs{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center}
+.tab{background:#1e293b;color:#cbd5e1;border:1px solid #334155;padding:6px 12px;border-radius:18px;font-size:13px;white-space:nowrap;cursor:pointer}
+.tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
+.tab.add{background:#059669;color:#fff;border:none;font-weight:700}
 #chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
@@ -383,44 +441,96 @@ button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radi
 <div class="top"><div class="card"><div class="val" id="p_left">--</div><div class="lbl">尚差蛋白質(g)</div></div>
 <div class="card"><div class="val" id="t_sp">--</div><div class="lbl">今日開支($)</div></div>
 <div class="card"><div class="val" id="m_sp">--</div><div class="lbl">本月開支($)</div></div></div>
-<div id="chat"><div class="msg b">👋 私人總管已就緒，直接打字記帳、查消費或按 📷 上傳最多 3 張相片。</div></div>
-<div class="bar"><button class="chip" onclick="quick('ok')">✅ ok 入表</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button>
-<button class="chip" onclick="quick('今日欠幾多蛋白質？')">🥩 蛋白質缺口</button><button class="chip" onclick="quick('仲有幾多存貨？')">📦 查庫存</button></div>
+<div class="tabs" id="tabs"></div>
+<div id="chat"></div>
+<div class="bar" id="chips"></div>
 <div class="inp"><label style="font-size:22px;cursor:pointer;padding:4px">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
-<input type="text" id="txt" placeholder="輸入紀錄或問題..." onkeydown="if(event.key==='Enter')sendMsg()">
+<input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
 <button class="send" onclick="sendMsg()">發送</button></div>
 <script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
-async function loadDash(){
+let projects = {}, curId = localStorage.getItem("butler_cur_tab") || "record";
+
+async function loadAll(){
   let r = await fetch("/api/dash?pin="+encodeURIComponent(pin));
   if(r.status===401){localStorage.removeItem("butler_pin");alert("PIN 錯誤");location.reload();return;}
   let d = await r.json();
-  document.getElementById("p_left").innerText = d.protein_left + "g";
-  document.getElementById("t_sp").innerText = "$" + d.today_spend;
-  document.getElementById("m_sp").innerText = "$" + d.month_spend;
+  document.getElementById("p_left").innerText = d.stats.protein_left + "g";
+  document.getElementById("t_sp").innerText = "$" + d.stats.today_spend;
+  document.getElementById("m_sp").innerText = "$" + d.stats.month_spend;
+  projects = d.projects || {};
+  if(!projects[curId]) curId = "record";
+  renderTabs(); renderChat();
 }
+
+function renderTabs(){
+  let box = document.getElementById("tabs"); box.innerHTML = "";
+  Object.values(projects).forEach(p=>{
+    let b = document.createElement("button");
+    b.className = "tab" + (p.id===curId ? " active" : "");
+    b.innerText = p.name;
+    b.onclick = ()=>{ curId = p.id; localStorage.setItem("butler_cur_tab", curId); renderTabs(); renderChat(); };
+    box.appendChild(b);
+  });
+  let add = document.createElement("button");
+  add.className = "tab add"; add.innerText = "➕ 新建 Project";
+  add.onclick = createProject;
+  box.appendChild(add);
+}
+
+function renderChat(){
+  let p = projects[curId], c = document.getElementById("chat"), bar = document.getElementById("chips");
+  c.innerHTML = "";
+  let welcome = p.mode === "record"
+    ? "👋 記帳模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
+    : "💬 顧問模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
+  addMsg(welcome, "b");
+  (p.msgs || []).forEach(m=> addMsg(m.text, m.role));
+  bar.innerHTML = p.mode === "record"
+    ? `<button class="chip" onclick="quick('ok')">✅ ok 入表</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button><button class="chip" onclick="quick('今日欠幾多蛋白質？')">🥩 蛋白質缺口</button><button class="chip" onclick="quick('仲有幾多存貨？')">📦 查庫存</button>`
+    : `<button class="chip" onclick="quick('按我今日數據，晚餐食咩好？')">🥗 晚餐建議</button><button class="chip" onclick="quick('幫我分析下今個月洗費狀況')">💰 理財分析</button><button class="chip" onclick="quick('總結我哋剛才傾嘅重點')">📝 總結重點</button>`;
+}
+
+async function createProject(){
+  let name = prompt("請輸入新 Project 名稱（例如：🇯🇵 日本旅行規劃）：");
+  if(!name || !name.trim()) return;
+  let persona = prompt("（可選）設定這個 Project 的目標或角色指令（例如：幫我規劃行程同預算）：") || "";
+  let pid = "proj_" + Date.now();
+  projects[pid] = {id: pid, name: name.trim(), mode: "chat", persona: persona.trim(), msgs: []};
+  curId = pid; localStorage.setItem("butler_cur_tab", curId);
+  renderTabs(); renderChat();
+  await fetch("/api/new_proj", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,proj:projects[pid]})});
+}
+
 function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;}
 function quick(t){document.getElementById("txt").value=t;sendMsg();}
+
 async function sendMsg(){
   let inp=document.getElementById("txt"), files=document.getElementById("imgs").files, val=inp.value.trim();
   if(!val && !files.length) return;
-  addMsg(val || "[傳送 "+files.length+" 張相片]", "u"); inp.value="";
+  let disp = val || "[傳送 "+files.length+" 張相片]";
+  addMsg(disp, "u"); inp.value="";
+  projects[curId].msgs.push({role:"u", text:disp});
   let imgs=[];
   for(let i=0;i<Math.min(files.length,3);i++){
     let b64 = await new Promise(res=>{let fr=new FileReader();fr.onload=()=>res(fr.result.split(",").pop());fr.readAsDataURL(files.item(i));});
     imgs.push({mime: files.item(i).type || "image/jpeg", data: b64});
   }
   document.getElementById("imgs").value="";
-  let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,images:imgs})});
-  let d = await r.json(); addMsg(d.reply || d.error, "b"); loadDash();
+  let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,images:imgs,proj:projects[curId]})});
+  let d = await r.json();
+  let rep = d.reply || d.error;
+  addMsg(rep, "b");
+  projects[curId].msgs.push({role:"b", text:rep});
+  if(projects[curId].mode === "record") loadAll();
 }
-loadDash();
+loadAll();
 </script></body></html>"""
 
 @app.route("/")
 def home():
-    return "Personal Butler API Online", 200
+    return "Personal Butler Multi-Project API Online", 200
 
 @app.route("/app")
 def web_app():
@@ -431,7 +541,17 @@ def api_dash():
     if request.args.get("pin") != APP_PIN:
         return jsonify({"error": "Unauthorized"}), 401
     cur_date = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
-    return jsonify(compute_stats(read_all_sheets(), cur_date))
+    return jsonify({"stats": compute_stats(read_all_sheets(), cur_date), "projects": load_cloud_projects()})
+
+@app.route("/api/new_proj", methods=["POST"])
+def api_new_proj():
+    body = request.json or {}
+    if body.get("pin") != APP_PIN:
+        return jsonify({"error": "Unauthorized"}), 401
+    p = body.get("proj") or {}
+    ts = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d %H:%M")
+    save_chat_turn(p.get("id"), p.get("name"), p.get("persona", ""), "sys", "created", ts)
+    return jsonify({"ok": True})
 
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
@@ -439,7 +559,7 @@ def api_chat():
     if body.get("pin") != APP_PIN:
         return jsonify({"error": "PIN 錯誤"}), 401
     try:
-        rep = process_message("webapp_user", body.get("text", ""), body.get("images", []))
+        rep = process_message("webapp_user", body.get("text", ""), body.get("images", []), body.get("proj"))
         return jsonify({"reply": rep})
     except Exception as e:
         return jsonify({"reply": f"⚠️ {str(e)}"})
@@ -447,3 +567,4 @@ def api_chat():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 # === [PART 5/5] END ===
+
