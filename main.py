@@ -106,6 +106,7 @@ def write_rows(sheet, rows):
             return False
 # === [PART 2/5] END ===
 
+
 # === [PART 3/5] START ===
 def filter_recent_3_days(history, cur_date):
     try:
@@ -122,11 +123,26 @@ def filter_recent_3_days(history, cur_date):
 def compute_stats(history, cur_date):
     cur_month = "".join(itertools.islice(cur_date, 0, 7))
     p_sum, iron_sum, kcal_sum = 0.0, 0.0, 0.0
+    today_foods = []
+
     for r in history.get("intake", []):
-        if isinstance(r, list) and len(r) >= 7 and norm_date(col(r, 0)) == cur_date:
-            p_sum += parse_num(col(r, 4))
-            iron_sum += parse_num(col(r, 5))
-            kcal_sum += parse_num(col(r, 6))
+        if not isinstance(r, list) or len(r) < 5:
+            continue
+        raw_d = str(col(r, 0)).strip()
+        d_clean = norm_date(raw_d)
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_clean):
+            m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", raw_d)
+            if m:
+                d_clean = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        if d_clean == cur_date:
+            food_name = str(col(r, 2)).strip()
+            p_val = parse_num(col(r, 4))
+            i_val = parse_num(col(r, 5)) if len(r) > 5 else 0.0
+            k_val = parse_num(col(r, 6)) if len(r) > 6 else 0.0
+            p_sum += p_val
+            iron_sum += i_val
+            kcal_sum += k_val
+            today_foods.append(f"{food_name}(P:{p_val}g, Fe:{i_val}mg, {k_val}kcal)")
 
     weight = None
     blood_records = {}
@@ -142,12 +158,12 @@ def compute_stats(history, cur_date):
         if any(k in item_m.lower() for k in ("體重", "weight")) or any(k in cat_m.lower() for k in ("磅重", "body measurement", "體格測量")):
             if weight is None and ("體重" in item_m or "weight" in item_m.lower() or "磅重" in cat_m):
                 w = parse_num(val_raw)
-                if w > 0:
+                if 30.0 <= w <= 250.0:
                     weight = w
         elif item_m and item_m not in blood_records:
             blood_records[item_m] = {"cat": cat_m, "date": d_m, "value": val_raw, "num": parse_num(val_raw)}
 
-    target_p = round(weight * 1.6, 1) if weight else 100.0
+    target_p = round(weight * 1.6, 1) if weight else 85.0
     target_kcal = round(weight * 28.0, 0) if weight else 1600.0
     target_iron = 15.0
     health_notes = ["膽固醇管理重點：補鐵及蛋白質時優先選低飽和脂肪食材（瘦肉、魚、豆類），避免動物內臟及高脂加工肉"]
@@ -193,6 +209,8 @@ def compute_stats(history, cur_date):
             stock_map[item] = round(stock_map.get(item, 0.0) + stk, 1)
 
     return {
+        "today_intake_count": len(today_foods),
+        "today_intake_items": today_foods,
         "protein_today": round(p_sum, 1),
         "protein_target": target_p,
         "protein_left": round(max(0.0, target_p - p_sum), 1),
@@ -203,6 +221,7 @@ def compute_stats(history, cur_date):
         "kcal_target": target_kcal,
         "kcal_left": round(max(0.0, target_kcal - kcal_sum), 1),
         "weight_kg": weight,
+        "target_formula": f"體重 {weight}kg × 1.6g 蛋白 / × 28 kcal" if weight else "未讀取到合理體重(30-250kg)，暫用預設值",
         "health_focus": health_notes,
         "latest_blood_tests": {f"[{v['cat']}]{k}": f"{v['value']} ({v['date']})" for k, v in blood_records.items()},
         "today_spend": round(today_spend, 1),
@@ -244,6 +263,7 @@ def check_date_spend_query(text, history, cur_date):
     lines = [f"📅 {target_d} 分類消費明細："] + [f"• {c}：${v}" for c, v in by_cat.items()] + [f"💰 總消費：${total}"]
     return "\n".join(lines)
 # === [PART 3/5] END ===
+
 
 
 
