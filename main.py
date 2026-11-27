@@ -419,9 +419,8 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     return rep
 # === [PART 4B/5] END ===
 
-
-# === [PART 5/5] START ===
-HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+# === [PART 5A/5] START ===
+HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>私人生活總管 | Multi-Project</title><style>
 body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;display:flex;flex-direction:column;height:100vh}
 .top{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 12px;background:#1e293b;text-align:center}
@@ -436,18 +435,22 @@ body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margi
 .bar{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
 .chip.danger{background:#991b1b;color:#fff}
 .inp{display:flex;gap:8px;padding:10px;background:#1e293b}input[type=text]{flex:1;padding:10px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
-button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radius:20px;font-weight:600}
+button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
 <div class="top"><div class="card"><div class="val" id="p_left">--</div><div class="lbl">尚差蛋白質(g)</div></div>
 <div class="card"><div class="val" id="t_sp">--</div><div class="lbl">今日開支($)</div></div>
 <div class="card"><div class="val" id="m_sp">--</div><div class="lbl">本月開支($)</div></div></div>
 <div class="tabs" id="tabs"></div>
-<div id="chat"></div>
+<div id="chat"><div class="msg b">⏳ 正在連線並同步 Google Sheets 數據...</div></div>
 <div class="bar" id="chips"></div>
 <div class="inp"><label style="font-size:22px;cursor:pointer;padding:4px">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
 <input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
 <button class="send" onclick="sendMsg()">發送</button></div>
-<script>
+"""
+# === [PART 5A/5] END ===
+
+# === [PART 5B/5] START ===
+HTML_SCRIPT = """<script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
 let projects = {}, curId = localStorage.getItem("butler_cur_tab") || "record";
@@ -456,15 +459,21 @@ let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
 
 async function loadAll(){
-  let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin));
-  if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
-  let d = await r.json();
-  document.getElementById("p_left").innerText = d.stats.protein_left + "g";
-  document.getElementById("t_sp").innerText = "$" + d.stats.today_spend;
-  document.getElementById("m_sp").innerText = "$" + d.stats.month_spend;
-  projects = d.projects || {};
-  if(!getProj(curId) || closedTabs.includes(curId)) curId = "record";
-  renderTabs(); renderChat();
+  try {
+    let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin || ""));
+    if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    let d = await r.json();
+    document.getElementById("p_left").innerText = (d.stats.protein_left ?? "--") + "g";
+    document.getElementById("t_sp").innerText = "$" + (d.stats.today_spend ?? "--");
+    document.getElementById("m_sp").innerText = "$" + (d.stats.month_spend ?? "--");
+    projects = d.projects || {};
+    if(!getProj(curId) || closedTabs.includes(curId)) curId = "record";
+    renderTabs(); renderChat();
+  } catch(e) {
+    document.getElementById("chat").innerHTML = "";
+    addMsg("⚠️ 載入失敗（" + e.message + "），請重新整理頁面再試。", "b");
+  }
 }
 
 function renderTabs(){
@@ -493,6 +502,7 @@ function makeChip(label, cmd, isDanger){
 
 function renderChat(){
   let p = getProj(curId) || getProj("record"), c = document.getElementById("chat"), bar = document.getElementById("chips");
+  if(!p) return;
   c.innerHTML = ""; bar.innerHTML = "";
   let welcome = p.mode === "record"
     ? "👋 記帳模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
@@ -526,8 +536,8 @@ function closeCurrentProject(){
 async function openOrCreateProject(){
   let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
   if(archived.length > 0){
-    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\n\n0. ✨ 建立全新 Project\n";
-    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\n"; });
+    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\\n\\n0. ✨ 建立全新 Project\\n";
+    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\\n"; });
     let choice = prompt(menu, "0");
     if(choice === null) return;
     let num = parseInt(choice.trim(), 10);
@@ -552,7 +562,7 @@ async function openOrCreateProject(){
   await fetch("/api/new_proj", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,proj:newP})});
 }
 
-function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;}
+function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
 function quick(t){document.getElementById("txt").value=t;sendMsg();}
 
 async function sendMsg(){
@@ -568,58 +578,69 @@ async function sendMsg(){
     imgs.push({mime: f.type || "image/jpeg", data: b64});
   }
   document.getElementById("imgs").value="";
-  let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,images:imgs,proj:p})});
-  let d = await r.json();
-  let rep = d.reply || d.error;
-  addMsg(rep, "b");
-  if(p && p.msgs) p.msgs.push({role:"b", text:rep});
-  if(p && p.mode === "record") loadAll();
+  let waitMsg = addMsg("⏳ 處理中...", "b");
+  try {
+    let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs,proj:p})});
+    let d = await r.json();
+    waitMsg.remove();
+    let rep = d.reply || d.error || "無回應";
+    addMsg(rep, "b");
+    if(p && p.msgs) p.msgs.push({role:"b", text:rep});
+    if(val.toLowerCase() === "ok" || val === "確認" || val === "入表") loadAll();
+  } catch(e) {
+    waitMsg.innerText = "⚠️ 連線錯誤：" + e.message;
+  }
 }
+
 loadAll();
 </script></body></html>"""
 
-@app.route("/")
-def home():
-    return "Personal Butler Multi-Project API Online", 200
+HTML_APP = HTML_HEAD + HTML_SCRIPT
 
-@app.route("/app")
-def web_app():
-    return render_template_string(HTML_APP)
+def check_pin(req_pin):
+    expected = os.environ.get("APP_PIN", "").strip()
+    return (not expected) or (str(req_pin or "").strip() == expected)
+
+@app.route("/")
+def index():
+    return HTML_APP
 
 @app.route("/api/dash")
 def api_dash():
-    if request.args.get("pin") != APP_PIN:
+    if not check_pin(request.args.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
-    cur_date = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
-    return jsonify({"stats": compute_stats(read_all_sheets(), cur_date), "projects": load_cloud_projects()})
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    cur_date = hk_now.strftime("%Y-%m-%d")
+    history = read_all_sheets()
+    stats = compute_stats(history, cur_date)
+    projects = load_cloud_projects()
+    return jsonify({"stats": stats, "projects": projects})
 
 @app.route("/api/new_proj", methods=["POST"])
 def api_new_proj():
-    body = request.json or {}
-    if body.get("pin") != APP_PIN:
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
-    p = body.get("proj") or {}
-    ts = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d %H:%M")
-    save_chat_turn(p.get("id"), p.get("name"), p.get("persona", ""), "sys", "created", ts)
+    proj = data.get("proj") or {}
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
+    save_chat_turn(proj.get("id", ""), proj.get("name", ""), proj.get("persona", ""), "b", "已建立專案", ts_str)
     return jsonify({"ok": True})
 
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
-    body = request.json or {}
-    if body.get("pin") != APP_PIN:
-        return jsonify({"error": "PIN 錯誤"}), 401
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
     try:
-        rep = process_message("webapp_user", body.get("text", ""), body.get("images", []), body.get("proj"))
+        rep = process_message("default_user", data.get("text", ""), data.get("imgs", []), data.get("proj"))
         return jsonify({"reply": rep})
     except Exception as e:
-        return jsonify({"reply": f"⚠️ {str(e)}"})
+        return jsonify({"reply": f"⚠️ 系統錯誤：{str(e)}"})
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
-# === [PART 5/5] END ===
-
-
-
-
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+# === [PART 5B/5] END ===
 
 
