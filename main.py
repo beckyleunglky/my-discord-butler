@@ -434,7 +434,8 @@ body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margi
 #chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap}
+.bar{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
+.chip.danger{background:#991b1b;color:#fff}
 .inp{display:flex;gap:8px;padding:10px;background:#1e293b}input[type=text]{flex:1;padding:10px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
 button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radius:20px;font-weight:600}
 </style></head><body>
@@ -451,6 +452,7 @@ button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radi
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
 let projects = {}, curId = localStorage.getItem("butler_cur_tab") || "record";
+let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
 async function loadAll(){
   let r = await fetch("/api/dash?pin="+encodeURIComponent(pin));
@@ -460,13 +462,14 @@ async function loadAll(){
   document.getElementById("t_sp").innerText = "$" + d.stats.today_spend;
   document.getElementById("m_sp").innerText = "$" + d.stats.month_spend;
   projects = d.projects || {};
-  if(!projects[curId]) curId = "record";
+  if(!projects[curId] || closedTabs.includes(curId)) curId = "record";
   renderTabs(); renderChat();
 }
 
 function renderTabs(){
   let box = document.getElementById("tabs"); box.innerHTML = "";
   Object.values(projects).forEach(p=>{
+    if(closedTabs.includes(p.id)) return;
     let b = document.createElement("button");
     b.className = "tab" + (p.id===curId ? " active" : "");
     b.innerText = p.name;
@@ -474,8 +477,8 @@ function renderTabs(){
     box.appendChild(b);
   });
   let add = document.createElement("button");
-  add.className = "tab add"; add.innerText = "➕ 新建 Project";
-  add.onclick = createProject;
+  add.className = "tab add"; add.innerText = "➕ Project";
+  add.onclick = openOrCreateProject;
   box.appendChild(add);
 }
 
@@ -487,12 +490,42 @@ function renderChat(){
     : "💬 顧問模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
   addMsg(welcome, "b");
   (p.msgs || []).forEach(m=> addMsg(m.text, m.role));
-  bar.innerHTML = p.mode === "record"
-    ? `<button class="chip" onclick="quick('ok')">✅ ok 入表</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button><button class="chip" onclick="quick('今日欠幾多蛋白質？')">🥩 蛋白質缺口</button><button class="chip" onclick="quick('仲有幾多存貨？')">📦 查庫存</button>`
-    : `<button class="chip" onclick="quick('按我今日數據，晚餐食咩好？')">🥗 晚餐建議</button><button class="chip" onclick="quick('幫我分析下今個月洗費狀況')">💰 理財分析</button><button class="chip" onclick="quick('總結我哋剛才傾嘅重點')">📝 總結重點</button>`;
+
+  if(p.mode === "record"){
+    bar.innerHTML = `<button class="chip" onclick="quick('ok')">✅ ok 入表</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button><button class="chip" onclick="quick('今日欠幾多蛋白質？')">🥩 蛋白質缺口</button><button class="chip" onclick="quick('仲有幾多存貨？')">📦 查庫存</button>`;
+  } else {
+    let closeBtn = (curId !== "advisor") ? `<button class="chip danger" onclick="closeCurrentProject()">📁 Close Project</button>` : "";
+    bar.innerHTML = closeBtn + `<button class="chip" onclick="quick('按我今日數據，晚餐食咩好？')">🥗 晚餐建議</button><button class="chip" onclick="quick('幫我分析下今個月洗費狀況')">💰 理財分析</button><button class="chip" onclick="quick('總結我哋剛才傾嘅重點')">📝 總結重點</button>`;
+  }
 }
 
-async function createProject(){
+function closeCurrentProject(){
+  if(!confirm("要關閉並收起「" + projects[curId].name + "」嗎？（所有對話仍保留，隨時可按「➕ Project」重開）")) return;
+  if(!closedTabs.includes(curId)) closedTabs.push(curId);
+  localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+  curId = "record";
+  localStorage.setItem("butler_cur_tab", curId);
+  renderTabs(); renderChat();
+}
+
+async function openOrCreateProject(){
+  let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
+  if(archived.length > 0){
+    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\n\n0. ✨ 建立全新 Project\n";
+    archived.forEach((p, idx) => { menu += `${idx + 1}. 📂 ${p.name}（${(p.msgs || []).length} 則紀錄）\n`; });
+    let choice = prompt(menu, "0");
+    if(choice === null) return;
+    let num = parseInt(choice.trim(), 10);
+    if(num >= 1 && num <= archived.length){
+      let target = archived[num - 1];
+      closedTabs = closedTabs.filter(id => id !== target.id);
+      localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+      curId = target.id;
+      localStorage.setItem("butler_cur_tab", curId);
+      renderTabs(); renderChat();
+      return;
+    }
+  }
   let name = prompt("請輸入新 Project 名稱（例如：🇯🇵 日本旅行規劃）：");
   if(!name || !name.trim()) return;
   let persona = prompt("（可選）設定這個 Project 的目標或角色指令（例如：幫我規劃行程同預算）：") || "";
@@ -567,4 +600,5 @@ def api_chat():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 # === [PART 5/5] END ===
+
 
