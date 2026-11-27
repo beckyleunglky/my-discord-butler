@@ -419,8 +419,6 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     return rep
 # === [PART 4B/5] END ===
 
-
-
 # === [PART 5/5] START ===
 HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>私人生活總管 | Multi-Project</title><style>
@@ -600,5 +598,7 @@ def api_chat():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 # === [PART 5/5] END ===
+
+
 
 
