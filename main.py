@@ -419,6 +419,7 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     return rep
 # === [PART 4B/5] END ===
 
+
 # === [PART 5/5] START ===
 HTML_APP = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>私人生活總管 | Multi-Project</title><style>
@@ -452,26 +453,28 @@ if(pin) localStorage.setItem("butler_pin", pin);
 let projects = {}, curId = localStorage.getItem("butler_cur_tab") || "record";
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
+function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
+
 async function loadAll(){
-  let r = await fetch("/api/dash?pin="+encodeURIComponent(pin));
-  if(r.status===401){localStorage.removeItem("butler_pin");alert("PIN 錯誤");location.reload();return;}
+  let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin));
+  if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
   let d = await r.json();
   document.getElementById("p_left").innerText = d.stats.protein_left + "g";
   document.getElementById("t_sp").innerText = "$" + d.stats.today_spend;
   document.getElementById("m_sp").innerText = "$" + d.stats.month_spend;
   projects = d.projects || {};
-  if(!projects[curId] || closedTabs.includes(curId)) curId = "record";
+  if(!getProj(curId) || closedTabs.includes(curId)) curId = "record";
   renderTabs(); renderChat();
 }
 
 function renderTabs(){
   let box = document.getElementById("tabs"); box.innerHTML = "";
-  Object.values(projects).forEach(p=>{
+  Object.values(projects).forEach(p => {
     if(closedTabs.includes(p.id)) return;
     let b = document.createElement("button");
-    b.className = "tab" + (p.id===curId ? " active" : "");
+    b.className = "tab" + (p.id === curId ? " active" : "");
     b.innerText = p.name;
-    b.onclick = ()=>{ curId = p.id; localStorage.setItem("butler_cur_tab", curId); renderTabs(); renderChat(); };
+    b.onclick = () => { curId = p.id; localStorage.setItem("butler_cur_tab", curId); renderTabs(); renderChat(); };
     box.appendChild(b);
   });
   let add = document.createElement("button");
@@ -481,24 +484,25 @@ function renderTabs(){
 }
 
 function renderChat(){
-  let p = projects[curId], c = document.getElementById("chat"), bar = document.getElementById("chips");
+  let p = getProj(curId) || getProj("record"), c = document.getElementById("chat"), bar = document.getElementById("chips");
   c.innerHTML = "";
   let welcome = p.mode === "record"
     ? "👋 記帳模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
     : "💬 顧問模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
   addMsg(welcome, "b");
-  (p.msgs || []).forEach(m=> addMsg(m.text, m.role));
+  (p.msgs || []).forEach(m => addMsg(m.text, m.role));
 
   if(p.mode === "record"){
-    bar.innerHTML = `<button class="chip" onclick="quick('ok')">✅ ok 入表</button><button class="chip" onclick="quick('取消')">🗑️ 取消</button><button class="chip" onclick="quick('今日欠幾多蛋白質？')">🥩 蛋白質缺口</button><button class="chip" onclick="quick('仲有幾多存貨？')">📦 查庫存</button>`;
+    bar.innerHTML = '<button class="chip" onclick="quick(\\'ok\\')">✅ ok 入表</button><button class="chip" onclick="quick(\\'取消\\')">🗑️ 取消</button><button class="chip" onclick="quick(\\'今日欠幾多蛋白質？\\')">🥩 蛋白質缺口</button><button class="chip" onclick="quick(\\'仲有幾多存貨？\\')">📦 查庫存</button>';
   } else {
-    let closeBtn = (curId !== "advisor") ? `<button class="chip danger" onclick="closeCurrentProject()">📁 Close Project</button>` : "";
-    bar.innerHTML = closeBtn + `<button class="chip" onclick="quick('按我今日數據，晚餐食咩好？')">🥗 晚餐建議</button><button class="chip" onclick="quick('幫我分析下今個月洗費狀況')">💰 理財分析</button><button class="chip" onclick="quick('總結我哋剛才傾嘅重點')">📝 總結重點</button>`;
+    let closeBtn = (curId !== "advisor") ? '<button class="chip danger" onclick="closeCurrentProject()">📁 Close Project</button>' : '';
+    bar.innerHTML = closeBtn + '<button class="chip" onclick="quick(\\'按我今日數據，晚餐食咩好？\\')">🥗 晚餐建議</button><button class="chip" onclick="quick(\\'幫我分析下今個月洗費狀況\\')">💰 理財分析</button><button class="chip" onclick="quick(\\'總結我哋剛才傾嘅重點\\')">📝 總結重點</button>';
   }
 }
 
 function closeCurrentProject(){
-  if(!confirm("要關閉並收起「" + projects[curId].name + "」嗎？（所有對話仍保留，隨時可按「➕ Project」重開）")) return;
+  let p = getProj(curId);
+  if(!p || !confirm("要關閉並收起「" + p.name + "」嗎？（所有對話仍保留，隨時可按「➕ Project」重開）")) return;
   if(!closedTabs.includes(curId)) closedTabs.push(curId);
   localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
   curId = "record";
@@ -509,13 +513,13 @@ function closeCurrentProject(){
 async function openOrCreateProject(){
   let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
   if(archived.length > 0){
-    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\n\n0. ✨ 建立全新 Project\n";
-    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\n"; });
+    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\\n\\n0. ✨ 建立全新 Project\\n";
+    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\\n"; });
     let choice = prompt(menu, "0");
     if(choice === null) return;
     let num = parseInt(choice.trim(), 10);
-    if(num >= 1 && num <= archived.length){
-      let target = archived[num - 1];
+    if(num >= 1 && archived.length >= num){
+      let target = archived.at(num - 1);
       closedTabs = closedTabs.filter(id => id !== target.id);
       localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
       curId = target.id;
@@ -528,33 +532,35 @@ async function openOrCreateProject(){
   if(!name || !name.trim()) return;
   let persona = prompt("（可選）設定這個 Project 的目標或角色指令（例如：幫我規劃行程同預算）：") || "";
   let pid = "proj_" + Date.now();
-  projects[pid] = {id: pid, name: name.trim(), mode: "chat", persona: persona.trim(), msgs: []};
+  let newP = {id: pid, name: name.trim(), mode: "chat", persona: persona.trim(), msgs: []};
+  Reflect.set(projects, pid, newP);
   curId = pid; localStorage.setItem("butler_cur_tab", curId);
   renderTabs(); renderChat();
-  await fetch("/api/new_proj", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,proj:projects[pid]})});
+  await fetch("/api/new_proj", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,proj:newP})});
 }
 
 function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;}
 function quick(t){document.getElementById("txt").value=t;sendMsg();}
 
 async function sendMsg(){
-  let inp=document.getElementById("txt"), files=document.getElementById("imgs").files, val=inp.value.trim();
-  if(!val && !files.length) return;
-  let disp = val || "[傳送 "+files.length+" 張相片]";
+  let inp=document.getElementById("txt"), fileList=Array.from(document.getElementById("imgs").files).slice(0,3), val=inp.value.trim();
+  if(!val && fileList.length === 0) return;
+  let disp = val || "[傳送 " + fileList.length + " 張相片]";
   addMsg(disp, "u"); inp.value="";
-  projects[curId].msgs.push({role:"u", text:disp});
+  let p = getProj(curId);
+  if(p && p.msgs) p.msgs.push({role:"u", text:disp});
   let imgs=[];
-  for(let i=0;i<Math.min(files.length,3);i++){
-    let b64 = await new Promise(res=>{let fr=new FileReader();fr.onload=()=>res(fr.result.split(",").pop());fr.readAsDataURL(files.item(i));});
-    imgs.push({mime: files.item(i).type || "image/jpeg", data: b64});
+  for(const f of fileList){
+    let b64 = await new Promise(res=>{let fr=new FileReader();fr.onload=()=>res(fr.result.split(",").pop());fr.readAsDataURL(f);});
+    imgs.push({mime: f.type || "image/jpeg", data: b64});
   }
   document.getElementById("imgs").value="";
-  let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,images:imgs,proj:projects[curId]})});
+  let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,images:imgs,proj:p})});
   let d = await r.json();
   let rep = d.reply || d.error;
   addMsg(rep, "b");
-  projects[curId].msgs.push({role:"b", text:rep});
-  if(projects[curId].mode === "record") loadAll();
+  if(p && p.msgs) p.msgs.push({role:"b", text:rep});
+  if(p && p.mode === "record") loadAll();
 }
 loadAll();
 </script></body></html>"""
@@ -598,6 +604,7 @@ def api_chat():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 # === [PART 5/5] END ===
+
 
 
 
