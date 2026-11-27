@@ -106,7 +106,6 @@ def write_rows(sheet, rows):
             return False
 # === [PART 2/5] END ===
 
-
 # === [PART 3/5] START ===
 def filter_recent_3_days(history, cur_date):
     try:
@@ -122,20 +121,47 @@ def filter_recent_3_days(history, cur_date):
 
 def compute_stats(history, cur_date):
     cur_month = "".join(itertools.islice(cur_date, 0, 7))
-    p_sum, kcal_sum = 0.0, 0.0
+    p_sum, iron_sum, kcal_sum = 0.0, 0.0, 0.0
     for r in history.get("intake", []):
         if isinstance(r, list) and len(r) >= 7 and norm_date(col(r, 0)) == cur_date:
             p_sum += parse_num(col(r, 4))
+            iron_sum += parse_num(col(r, 5))
             kcal_sum += parse_num(col(r, 6))
 
     weight = None
+    blood_records = {}
     for r in reversed(history.get("medical record", [])):
-        if isinstance(r, list) and len(r) >= 4 and to_trad(col(r, 2)) == "體重":
-            w = parse_num(col(r, 3))
+        if not isinstance(r, list) or len(r) < 4:
+            continue
+        cat_m = to_trad(col(r, 1))
+        item_m = to_trad(col(r, 2))
+        val_raw = to_trad(col(r, 3))
+        if weight is None and ("體重" in item_m or "磅重" in cat_m):
+            w = parse_num(val_raw)
             if w > 0:
                 weight = w
-                break
+        if "驗血" in cat_m and item_m and item_m not in blood_records:
+            blood_records[item_m] = {"date": norm_date(col(r, 0)), "value": val_raw, "num": parse_num(val_raw)}
+
     target_p = round(weight * 1.6, 1) if weight else 100.0
+    target_kcal = round(weight * 28.0, 0) if weight else 1600.0
+    target_iron = 15.0
+    health_notes = ["膽固醇管理重點：補鐵及蛋白質時優先選低飽和脂肪食材（瘦肉、魚、豆類），避免動物內臟及高脂加工肉"]
+
+    for k, info in blood_records.items():
+        kl = k.lower()
+        num_v = info.get("num", 0.0)
+        if any(w in kl for w in ("血紅素", "血色素", "haemoglobin", "hemoglobin", "hb")) and 0 < num_v < 11.7:
+            target_iron = 20.0
+            health_notes.insert(0, f"最新{k}({info.get('value')})低於參考值，每日鐵質目標已自動上調至 20mg")
+        elif any(w in kl for w in ("鐵蛋白", "ferritin")) and 0 < num_v < 45.0:
+            if target_iron < 18.0:
+                target_iron = 18.0
+                health_notes.insert(0, f"最新{k}({info.get('value')})偏近下限，每日鐵質目標已自動上調至 18mg")
+        elif any(w in kl for w in ("iron saturation", "鐵飽和度")) and 0 < num_v < 14.0:
+            if target_iron < 18.0:
+                target_iron = 18.0
+                health_notes.insert(0, f"最新{k}({info.get('value')})偏低，每日鐵質目標已自動上調至 18mg")
 
     today_spend, month_spend = 0.0, 0.0
     cat_month, stock_map = {}, {}
@@ -166,8 +192,15 @@ def compute_stats(history, cur_date):
         "protein_today": round(p_sum, 1),
         "protein_target": target_p,
         "protein_left": round(max(0.0, target_p - p_sum), 1),
+        "iron_today": round(iron_sum, 1),
+        "iron_target": target_iron,
+        "iron_left": round(max(0.0, target_iron - iron_sum), 1),
         "kcal_today": round(kcal_sum, 1),
+        "kcal_target": target_kcal,
+        "kcal_left": round(max(0.0, target_kcal - kcal_sum), 1),
         "weight_kg": weight,
+        "health_focus": health_notes,
+        "latest_blood_tests": {k: f"{v['value']} ({v['date']})" for k, v in blood_records.items()},
         "today_spend": round(today_spend, 1),
         "month_spend": round(month_spend, 1),
         "month_by_cat": cat_month,
@@ -208,8 +241,10 @@ def check_date_spend_query(text, history, cur_date):
     return "\n".join(lines)
 # === [PART 3/5] END ===
 
+
+
 # === [PART 4A/5] START ===
-RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任何多餘解釋文字）：
+RECORD_PROMPT = """你係管家。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
 規則：
 1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
@@ -221,20 +256,20 @@ RECORD_PROMPT = """你係私人生活總管。嚴格輸出純 JSON（不加任�
 4. skincare(5欄): 日期|早/晚|使用產品|使用儀器mode(無則無)|皮膚狀況(無則-)。
 5. 若用戶同時輸入飲食與銀碼（如晚餐滑蛋豬扒丼$67八達通），必須同時生成 intake 與 accounting 兩筆 writes 預覽。
 6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
-7. 若 intent 為 query（詢問建議/閒聊/統計），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答。"""
+7. 若 intent 為 query（詢問建議/閒聊/每日營養分析），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答（如查詢今日分析，必須同時列出蛋白質、鐵質及卡路里 Kcal 攝取與目標對比）。"""
 
-CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人顧問兼助手（唯讀模式：你只會讀取用戶 Google Sheets 數據作參考，絕對不會寫入或修改任何表格）。
+CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人 Consultant 兼管家（唯讀模式：你只會讀取用戶 Google Sheets 數據作參考，絕對不會寫入或修改任何表格）。
 嚴格輸出純 JSON：{"reply": "你的回覆"}
 要求：
 1. 若系統有提供「專屬 Project 人設/目標」，優先按該角色與目標協助用戶；否則以貼心、自然、地道、有人情味嘅香港廣東話陪用戶傾計、分析或給建議。
-2. 善用系統提供嘅全表統計、最近3日飲食/體重/開支/護膚明細同對話上下文，自然融入對話。
+2. 善用系統提供嘅全表統計、最近3日飲食（蛋白質/鐵質/Kcal）/體重/開支/護膚明細同對話上下文，自然融入對話。
 3. 絕不要求用戶回覆 ok 入表。"""
 
 def load_cloud_projects():
     _, rows = fetch_sheet("chat_logs")
     projects = {
-        "record": {"id": "record", "name": "📝 記帳入表", "mode": "record", "persona": "", "msgs": []},
-        "advisor": {"id": "advisor", "name": "💬 傾計顧問", "mode": "chat", "persona": "貼心私人生活與健康理財顧問", "msgs": []}
+        "record": {"id": "record", "name": "📝 Record", "mode": "record", "persona": "", "msgs": []},
+        "advisor": {"id": "advisor", "name": "💬 Consultant", "mode": "chat", "persona": "貼心私人生活與健康理財 Consultant", "msgs": []}
     }
     for r in rows:
         if not isinstance(r, list) or len(r) < 5:
@@ -243,6 +278,10 @@ def load_cloud_projects():
         if not pid or pid == "ProjectID":
             continue
         pname = str(col(r, 1)).strip() or pid
+        if pid == "record":
+            pname = "📝 Record"
+        elif pid == "advisor":
+            pname = "💬 Consultant"
         persona = str(col(r, 2)).strip()
         role = str(col(r, 3)).strip()
         content = str(col(r, 4)).strip()
@@ -421,11 +460,9 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
 
 # === [PART 5A/5] START ===
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>私人生活總管 | Multi-Project</title><style>
+<title>管家</title><style>
 body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;display:flex;flex-direction:column;height:100vh}
-.top{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 12px;background:#1e293b;text-align:center}
-.card{background:#0f172a;padding:6px;border-radius:10px}.val{font-size:15px;font-weight:700;color:#38bdf8}.lbl{font-size:11px;color:#94a3b8}
-.tabs{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center}
+.tabs{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center}
 .tab{background:#1e293b;color:#cbd5e1;border:1px solid #334155;padding:6px 12px;border-radius:18px;font-size:13px;white-space:nowrap;cursor:pointer}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
 .tab.add{background:#059669;color:#fff;border:none;font-weight:700}
@@ -437,9 +474,6 @@ body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margi
 .inp{display:flex;gap:8px;padding:10px;background:#1e293b}input[type=text]{flex:1;padding:10px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
 button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
-<div class="top"><div class="card"><div class="val" id="p_left">--</div><div class="lbl">尚差蛋白質(g)</div></div>
-<div class="card"><div class="val" id="t_sp">--</div><div class="lbl">今日開支($)</div></div>
-<div class="card"><div class="val" id="m_sp">--</div><div class="lbl">本月開支($)</div></div></div>
 <div class="tabs" id="tabs"></div>
 <div id="chat"><div class="msg b">⏳ 正在連線並同步 Google Sheets 數據...</div></div>
 <div class="bar" id="chips"></div>
@@ -464,9 +498,6 @@ async function loadAll(){
     if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
     if(!r.ok) throw new Error("HTTP " + r.status);
     let d = await r.json();
-    document.getElementById("p_left").innerText = (d.stats.protein_left ?? "--") + "g";
-    document.getElementById("t_sp").innerText = "$" + (d.stats.today_spend ?? "--");
-    document.getElementById("m_sp").innerText = "$" + (d.stats.month_spend ?? "--");
     projects = d.projects || {};
     if(!getProj(curId) || closedTabs.includes(curId)) curId = "record";
     renderTabs(); renderChat();
@@ -505,16 +536,16 @@ function renderChat(){
   if(!p) return;
   c.innerHTML = ""; bar.innerHTML = "";
   let welcome = p.mode === "record"
-    ? "👋 記帳模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
-    : "💬 顧問模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
+    ? "👋 Record 模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
+    : "💬 Consultant 模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
   addMsg(welcome, "b");
   (p.msgs || []).forEach(m => addMsg(m.text, m.role));
 
   if(p.mode === "record"){
-    bar.appendChild(makeChip("✅ ok 入表", "ok", false));
-    bar.appendChild(makeChip("🗑️ 取消", "取消", false));
-    bar.appendChild(makeChip("🥩 蛋白質缺口", "今日欠幾多蛋白質？", false));
-    bar.appendChild(makeChip("📦 查庫存", "仲有幾多存貨？", false));
+    bar.appendChild(makeChip("✅ Confirm", "ok", false));
+    bar.appendChild(makeChip("🗑️ Cancel", "取消", false));
+    bar.appendChild(makeChip("📊 Daily Analysis", "分析我今日攝取嘅蛋白質、鐵質同卡路里(Kcal)進度及缺口", false));
+    bar.appendChild(makeChip("📦 Inventory", "仲有幾多存貨？", false));
   } else {
     if(curId !== "advisor") bar.appendChild(makeChip("📁 Close Project", null, true));
     bar.appendChild(makeChip("🥗 晚餐建議", "按我今日數據，晚餐食咩好？", false));
@@ -586,7 +617,6 @@ async function sendMsg(){
     let rep = d.reply || d.error || "無回應";
     addMsg(rep, "b");
     if(p && p.msgs) p.msgs.push({role:"b", text:rep});
-    if(val.toLowerCase() === "ok" || val === "確認" || val === "入表") loadAll();
   } catch(e) {
     waitMsg.innerText = "⚠️ 連線錯誤：" + e.message;
   }
@@ -610,12 +640,8 @@ def index():
 def api_dash():
     if not check_pin(request.args.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    cur_date = hk_now.strftime("%Y-%m-%d")
-    history = read_all_sheets()
-    stats = compute_stats(history, cur_date)
     projects = load_cloud_projects()
-    return jsonify({"stats": stats, "projects": projects})
+    return jsonify({"projects": projects})
 
 @app.route("/api/new_proj", methods=["POST"])
 def api_new_proj():
@@ -643,7 +669,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 5B/5] END ===
-
 
 
 
