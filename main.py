@@ -602,6 +602,7 @@ def check_pin(req_pin):
     return (not expected) or (str(req_pin or "").strip() == expected)
 
 @app.route("/")
+@app.route("/app")
 def index():
     return HTML_APP
 
@@ -642,5 +643,7 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 5B/5] END ===
+
+
 
 
