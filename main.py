@@ -512,7 +512,7 @@ async function openOrCreateProject(){
   let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
   if(archived.length > 0){
     let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\n\n0. ✨ 建立全新 Project\n";
-    archived.forEach((p, idx) => { menu += `${idx + 1}. 📂 ${p.name}（${(p.msgs || []).length} 則紀錄）\n`; });
+    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\n"; });
     let choice = prompt(menu, "0");
     if(choice === null) return;
     let num = parseInt(choice.trim(), 10);
