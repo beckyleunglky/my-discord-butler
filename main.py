@@ -483,9 +483,17 @@ function renderTabs(){
   box.appendChild(add);
 }
 
+function makeChip(label, cmd, isDanger){
+  let btn = document.createElement("button");
+  btn.className = isDanger ? "chip danger" : "chip";
+  btn.innerText = label;
+  btn.onclick = cmd ? () => quick(cmd) : closeCurrentProject;
+  return btn;
+}
+
 function renderChat(){
   let p = getProj(curId) || getProj("record"), c = document.getElementById("chat"), bar = document.getElementById("chips");
-  c.innerHTML = "";
+  c.innerHTML = ""; bar.innerHTML = "";
   let welcome = p.mode === "record"
     ? "👋 記帳模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
     : "💬 顧問模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
@@ -493,10 +501,15 @@ function renderChat(){
   (p.msgs || []).forEach(m => addMsg(m.text, m.role));
 
   if(p.mode === "record"){
-    bar.innerHTML = '<button class="chip" onclick="quick(\\'ok\\')">✅ ok 入表</button><button class="chip" onclick="quick(\\'取消\\')">🗑️ 取消</button><button class="chip" onclick="quick(\\'今日欠幾多蛋白質？\\')">🥩 蛋白質缺口</button><button class="chip" onclick="quick(\\'仲有幾多存貨？\\')">📦 查庫存</button>';
+    bar.appendChild(makeChip("✅ ok 入表", "ok", false));
+    bar.appendChild(makeChip("🗑️ 取消", "取消", false));
+    bar.appendChild(makeChip("🥩 蛋白質缺口", "今日欠幾多蛋白質？", false));
+    bar.appendChild(makeChip("📦 查庫存", "仲有幾多存貨？", false));
   } else {
-    let closeBtn = (curId !== "advisor") ? '<button class="chip danger" onclick="closeCurrentProject()">📁 Close Project</button>' : '';
-    bar.innerHTML = closeBtn + '<button class="chip" onclick="quick(\\'按我今日數據，晚餐食咩好？\\')">🥗 晚餐建議</button><button class="chip" onclick="quick(\\'幫我分析下今個月洗費狀況\\')">💰 理財分析</button><button class="chip" onclick="quick(\\'總結我哋剛才傾嘅重點\\')">📝 總結重點</button>';
+    if(curId !== "advisor") bar.appendChild(makeChip("📁 Close Project", null, true));
+    bar.appendChild(makeChip("🥗 晚餐建議", "按我今日數據，晚餐食咩好？", false));
+    bar.appendChild(makeChip("💰 理財分析", "幫我分析下今個月洗費狀況", false));
+    bar.appendChild(makeChip("📝 總結重點", "總結我哋剛才傾嘅重點", false));
   }
 }
 
@@ -513,8 +526,8 @@ function closeCurrentProject(){
 async function openOrCreateProject(){
   let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
   if(archived.length > 0){
-    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\\n\\n0. ✨ 建立全新 Project\\n";
-    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\\n"; });
+    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\n\n0. ✨ 建立全新 Project\n";
+    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\n"; });
     let choice = prompt(menu, "0");
     if(choice === null) return;
     let num = parseInt(choice.trim(), 10);
@@ -604,6 +617,7 @@ def api_chat():
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
 # === [PART 5/5] END ===
+
 
 
 
