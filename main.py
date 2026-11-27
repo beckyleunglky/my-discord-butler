@@ -133,15 +133,19 @@ def compute_stats(history, cur_date):
     for r in reversed(history.get("medical record", [])):
         if not isinstance(r, list) or len(r) < 4:
             continue
+        d_m = norm_date(col(r, 0))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_m):
+            continue
         cat_m = to_trad(col(r, 1))
         item_m = to_trad(col(r, 2))
         val_raw = to_trad(col(r, 3))
-        if weight is None and ("體重" in item_m or "磅重" in cat_m):
-            w = parse_num(val_raw)
-            if w > 0:
-                weight = w
-        if "驗血" in cat_m and item_m and item_m not in blood_records:
-            blood_records[item_m] = {"date": norm_date(col(r, 0)), "value": val_raw, "num": parse_num(val_raw)}
+        if any(k in item_m.lower() for k in ("體重", "weight")) or any(k in cat_m.lower() for k in ("磅重", "body measurement", "體格測量")):
+            if weight is None and ("體重" in item_m or "weight" in item_m.lower() or "磅重" in cat_m):
+                w = parse_num(val_raw)
+                if w > 0:
+                    weight = w
+        elif item_m and item_m not in blood_records:
+            blood_records[item_m] = {"cat": cat_m, "date": d_m, "value": val_raw, "num": parse_num(val_raw)}
 
     target_p = round(weight * 1.6, 1) if weight else 100.0
     target_kcal = round(weight * 28.0, 0) if weight else 1600.0
@@ -200,7 +204,7 @@ def compute_stats(history, cur_date):
         "kcal_left": round(max(0.0, target_kcal - kcal_sum), 1),
         "weight_kg": weight,
         "health_focus": health_notes,
-        "latest_blood_tests": {k: f"{v['value']} ({v['date']})" for k, v in blood_records.items()},
+        "latest_blood_tests": {f"[{v['cat']}]{k}": f"{v['value']} ({v['date']})" for k, v in blood_records.items()},
         "today_spend": round(today_spend, 1),
         "month_spend": round(month_spend, 1),
         "month_by_cat": cat_month,
@@ -248,7 +252,7 @@ RECORD_PROMPT = """你係管家。嚴格輸出純 JSON（不加任何多餘解�
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
 規則：
 1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
-2. medical record(4欄): 日期|類別(磅重/驗血)|項目(全繁體)|數值(連單位)。同日同項目去重。
+2. medical record(4欄): 日期|類別(Body Measurement 或 報告化驗大類如CBC/Iron Profile/TFTN/COR/Hormone/LFT/Lipid Profile)|項目|數值(連單位)。同日同項目去重。
 3. accounting(8欄): 日期|消費類別(食/衣/住/行/娛樂/教育/醫療與保健/個人護理)|項目|數量|單價|總金額|付款方式|出/入庫(+數量/-數量/0)。
    - 若系統已提供「常用車資記憶」（如 $9.2），直接採用該銀碼出預覽；若無寫銀碼且無常用車資記憶，將「總金額」列入 missing。
    - 若消費無寫付款方式（非純出庫），將「付款方式」列入 missing；若有寫則標準化為可用付款方式。
@@ -332,6 +336,9 @@ def get_live_gemini_models(m_host, m_key):
         pass
     return ["gemini-flash-latest"]
 # === [PART 4A/5] END ===
+
+
+
 
 # === [PART 4B/5] START ===
 def call_ai(prompt_text, img_b64_list=None, sys_prompt=RECORD_PROMPT):
