@@ -155,8 +155,10 @@ def compute_stats(history, cur_date):
         cat_m = to_trad(col(r, 1))
         item_m = to_trad(col(r, 2))
         val_raw = to_trad(col(r, 3))
-        if any(k in item_m.lower() for k in ("體重", "weight")) or any(k in cat_m.lower() for k in ("磅重", "body measurement", "體格測量")):
-            if weight is None and ("體重" in item_m or "weight" in item_m.lower() or "磅重" in cat_m):
+        item_low = item_m.strip().lower()
+        cat_low = cat_m.strip().lower()
+        if any(k in item_low for k in ("體重", "weight")) or any(k in cat_low for k in ("磅重", "body measurement", "體格測量")):
+            if weight is None and item_low in ("體重", "weight", "體重(kg)", "body weight"):
                 w = parse_num(val_raw)
                 if 30.0 <= w <= 250.0:
                     weight = w
@@ -221,7 +223,7 @@ def compute_stats(history, cur_date):
         "kcal_target": target_kcal,
         "kcal_left": round(max(0.0, target_kcal - kcal_sum), 1),
         "weight_kg": weight,
-        "target_formula": f"體重 {weight}kg × 1.6g 蛋白 / × 28 kcal" if weight else "未讀取到合理體重(30-250kg)，暫用預設值",
+        "target_formula": f"體重 {weight}kg × 1.6g 蛋白 / × 28 kcal" if weight else "未讀取到體重，暫用預設值",
         "health_focus": health_notes,
         "latest_blood_tests": {f"[{v['cat']}]{k}": f"{v['value']} ({v['date']})" for k, v in blood_records.items()},
         "today_spend": round(today_spend, 1),
@@ -263,6 +265,7 @@ def check_date_spend_query(text, history, cur_date):
     lines = [f"📅 {target_d} 分類消費明細："] + [f"• {c}：${v}" for c, v in by_cat.items()] + [f"💰 總消費：${total}"]
     return "\n".join(lines)
 # === [PART 3/5] END ===
+
 
 
 # === [PART 4A/5] START ===
@@ -693,6 +696,7 @@ loadAll();
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 5C/5] END ===
 
+
 # === [PART 5D/5] START ===
 def build_genie_png():
     import zlib, struct, math
@@ -716,7 +720,7 @@ def build_genie_png():
         raw.append(0)
         for x in range(w):
             col_rgb = (255, 251, 235)
-            min_star = min(seg_dist(x, y, pts[i], pts[i], pts[(i + 1) % 10], pts[(i + 1) % 10]) for i in range(10))
+            min_star = min(seg_dist(x, y, pts[i][0], pts[i][1], pts[(i + 1) % 10][0], pts[(i + 1) % 10][1]) for i in range(10))
             if min_star <= 12.5:
                 col_rgb = (244, 154, 194)
             for gx, gy in gems:
@@ -733,7 +737,7 @@ def build_genie_png():
             hy = -(y - 122.0) / 21.0
             if (hx * hx + hy * hy - 1.0) ** 3 - hx * hx * (hy ** 3) <= 0.0:
                 col_rgb = (253, 224, 71)
-            raw.extend((col_rgb, col_rgb, col_rgb, 255))
+            raw.extend((col_rgb[0], col_rgb[1], col_rgb[2], 255))
 
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
