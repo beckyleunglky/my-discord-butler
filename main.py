@@ -701,43 +701,39 @@ HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 def build_genie_png():
     import zlib, struct, math
     w, h = 192, 192
-    cx, cy = 112.0, 82.0
-    pts = []
-    for i in range(10):
-        ang = math.radians(-90 + i * 36)
-        r = 56.0 if i % 2 == 0 else 25.0
-        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-    gems = [(cx + 42.0 * math.cos(math.radians(-90 + k * 72)), cy + 42.0 * math.sin(math.radians(-90 + k * 72))) for k in range(5)]
 
-    def seg_dist(px, py, x1, y1, x2, y2):
-        dx, dy = x2 - x1, y2 - y1
-        l2 = dx * dx + dy * dy
-        t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2)) if l2 > 0 else 0.0
-        return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+    def four_point_dist(px, py, cx, cy, r_outer, sharpness):
+        dx = abs(px - cx) / r_outer
+        dy = abs(py - cy) / r_outer
+        return (dx ** sharpness) + (dy ** sharpness)
 
     raw = bytearray()
     for y in range(h):
         raw.append(0)
         for x in range(w):
-            col_rgb = (255, 251, 235)
-            min_star = min(seg_dist(x, y, pts[i][0], pts[i][1], pts[(i + 1) % 10][0], pts[(i + 1) % 10][1]) for i in range(10))
-            if min_star <= 12.5:
-                col_rgb = (244, 154, 194)
-            for gx, gy in gems:
-                if math.hypot(x - gx, y - gy) <= 5.2:
-                    col_rgb = (239, 68, 108)
-            if seg_dist(x, y, 76, 128, 34, 152) <= 13.5 or seg_dist(x, y, 68, 144, 48, 160) <= 10.5:
-                col_rgb = (244, 154, 194)
-            if seg_dist(x, y, 70, 134, 42, 148) <= 1.8 or seg_dist(x, y, 74, 143, 50, 156) <= 1.8:
-                col_rgb = (134, 239, 172)
-            for sx, sy in [(32, 148), (44, 157), (56, 163)]:
-                if math.hypot(x - sx, y - sy) <= 2.6:
-                    col_rgb = (253, 224, 71)
-            hx = (x - 82.0) / 21.0
-            hy = -(y - 122.0) / 21.0
-            if (hx * hx + hy * hy - 1.0) ** 3 - hx * hx * (hy ** 3) <= 0.0:
-                col_rgb = (253, 224, 71)
-            raw.extend((col_rgb[0], col_rgb[1], col_rgb[2], 255))
+            t = (x + y) / float(w + h)
+            bg_r = int(255 * (1.0 - t) + 253 * t)
+            bg_g = int(251 * (1.0 - t) + 230 * t)
+            bg_b = int(240 * (1.0 - t) + 196 * t)
+
+            r_acc, g_acc, b_acc = 0, 0, 0
+            for sy in (0.25, 0.75):
+                for sx in (0.25, 0.75):
+                    px, py = x + sx, y + sy
+                    cr, cg, cb = bg_r, bg_g, bg_b
+                    if four_point_dist(px, py, 92.0, 98.0, 56.0, 0.56) <= 1.0:
+                        st = max(0.0, min(1.0, (px - 50.0) / 84.0))
+                        cr = int(217 * (1.0 - st) + 180 * st)
+                        cg = int(119 * (1.0 - st) + 83 * st)
+                        cb = int(6 * (1.0 - st) + 9 * st)
+                    elif four_point_dist(px, py, 136.0, 56.0, 22.0, 0.58) <= 1.0:
+                        cr, cg, cb = 225, 112, 85
+                    elif four_point_dist(px, py, 142.0, 128.0, 14.0, 0.60) <= 1.0:
+                        cr, cg, cb = 245, 158, 11
+                    r_acc += cr
+                    g_acc += cg
+                    b_acc += cb
+            raw.extend((r_acc // 4, g_acc // 4, b_acc // 4, 255))
 
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
@@ -761,7 +757,7 @@ def genie_manifest():
         "start_url": "/app",
         "display": "standalone",
         "background_color": "#0f172a",
-        "theme_color": "#f472b6",
+        "theme_color": "#d97706",
         "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
     })
 
