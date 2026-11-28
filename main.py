@@ -485,30 +485,35 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     return rep
 # === [PART 4B/5] END ===
 
+
 # === [PART 5A/5] START ===
-HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>管家</title><style>
-body{font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;margin:0;display:flex;flex-direction:column;height:100vh}
-.tabs{display:flex;gap:6px;padding:10px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
+.tabs{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center;z-index:10}
 .tab{background:#1e293b;color:#cbd5e1;border:1px solid #334155;padding:6px 12px;border-radius:18px;font-size:13px;white-space:nowrap;cursor:pointer}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
 .tab.add{background:#059669;color:#fff;border:none;font-weight:700}
-#chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+#chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
+.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
 .chip.danger{background:#991b1b;color:#fff}
-.inp{display:flex;gap:8px;padding:10px;background:#1e293b}input[type=text]{flex:1;padding:10px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
-button.send{background:#2563eb;color:#fff;border:none;padding:0 16px;border-radius:20px;font-weight:600;cursor:pointer}
+.inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
+button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
 <div class="tabs" id="tabs"></div>
 <div id="chat"><div class="msg b">⏳ 正在連線並同步 Google Sheets 數據...</div></div>
 <div class="bar" id="chips"></div>
-<div class="inp"><label style="font-size:22px;cursor:pointer;padding:4px">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
+<div class="inp"><label style="font-size:22px;cursor:pointer;padding:2px 4px;flex-shrink:0">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
 <input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
 <button class="send" onclick="sendMsg()">發送</button></div>
 """
 # === [PART 5A/5] END ===
+
+
+
 
 # === [PART 5B/5] START ===
 HTML_SCRIPT = """<script>
