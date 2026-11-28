@@ -600,23 +600,24 @@ HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="view
 <link rel="manifest" href="/manifest.json">
 <title>Genie</title><style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
-.tabs{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;border-bottom:1px solid #334155;align-items:center;z-index:10}
-.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:6px 12px;border-radius:18px;font-size:13px;white-space:nowrap;cursor:pointer}
+html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
+.tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:8px 10px;display:flex;flex-direction:column;gap:6px;z-index:10}
+.tabs-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%}
+.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:6px 10px;border-radius:16px;font-size:12.5px;white-space:nowrap;cursor:pointer}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
-.tab.add{background:#059669;color:#fff;border:none;font-weight:700}
-#chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:86%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word}
+.tab.add{background:#059669;color:#fff;border:none;font-weight:700;margin-left:auto}
+#chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:86%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px 4px;overflow-x:auto;background:#1e293b;border-top:1px solid #334155}
-.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
+.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 4px;background:#1e293b;border-top:1px solid #334155}
+.chip{background:#334155;color:#fff;border:none;padding:6px 11px;border-radius:16px;font-size:12.5px;white-space:nowrap;cursor:pointer}
 .chip.danger{background:#991b1b;color:#fff}
 .chip.ok{background:#047857;color:#fff}
-.inp{flex-shrink:0;display:flex;gap:6px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
-.ico-btn{font-size:21px;cursor:pointer;padding:4px 6px;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:12px}
+.inp{flex-shrink:0;width:100%;display:flex;gap:6px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+.ico-btn{font-size:20px;cursor:pointer;padding:4px 6px;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:12px}
 .badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
 input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 15px;border-radius:20px;font-weight:600;cursor:pointer}
+button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 14px;border-radius:20px;font-weight:600;cursor:pointer}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
 .modal{width:100%;max-width:440px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
 .modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
@@ -630,7 +631,10 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px
 .p-btn.del{background:#991b1b}
 .new-btn{background:#059669;color:#fff;border:none;border-radius:12px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;text-align:center}
 </style></head><body>
-<div class="tabs" id="tabs"></div>
+<div class="tabs-wrap">
+  <div class="tabs-row" id="fixedTabs"></div>
+  <div class="tabs-row" id="projTabs" style="display:none"></div>
+</div>
 <div id="chat"><div class="msg b">⏳ 正在連線並同步雲端數據...</div></div>
 <div class="bar" id="chips"></div>
 <div class="inp">
@@ -647,6 +651,7 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px
 </div>
 """
 # === [PART 5/8] END ===
+
 
 # === [PART 6/8] START ===
 HTML_JS_1 = """<script>
@@ -690,7 +695,7 @@ function compressImage(file, maxDim = 1280, quality = 0.82){
 
 async function handleCam(inp){
   if(!inp.files || !inp.files.length) return;
-  let b64 = await compressImage(inp.files);
+  let b64 = await compressImage(inp.files[0]);
   inp.value = "";
   await sendPayload(document.getElementById("txt").value.trim(), [b64]);
 }
@@ -711,28 +716,41 @@ async function loadAll(keepCur = false){
 }
 
 function renderTabs(){
-  let box = document.getElementById("tabs"); box.innerHTML = "";
-  let ordered = [];
+  let fixedBox = document.getElementById("fixedTabs");
+  let projBox = document.getElementById("projTabs");
+  fixedBox.innerHTML = "";
+  projBox.innerHTML = "";
+
   ["record", "advisor", "ocr"].forEach(fid => {
     let fp = getProj(fid);
-    if(fp) ordered.push(fp);
-  });
-  Object.values(projects).forEach(p => {
-    if(!["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id)){
-      ordered.push(p);
+    if(fp){
+      let b = document.createElement("button");
+      b.className = "tab" + (fp.id === curId ? " active" : "");
+      b.innerText = fp.name;
+      b.onclick = () => { curId = fp.id; renderTabs(); renderChat(); };
+      fixedBox.appendChild(b);
     }
   });
-  ordered.forEach(p => {
-    let b = document.createElement("button");
-    b.className = "tab" + (p.id === curId ? " active" : "");
-    b.innerText = p.name;
-    b.onclick = () => { curId = p.id; renderTabs(); renderChat(); };
-    box.appendChild(b);
-  });
+
   let add = document.createElement("button");
-  add.className = "tab add"; add.innerText = "➕ Project";
+  add.className = "tab add";
+  add.innerText = "➕ Project";
   add.onclick = openProjectManager;
-  box.appendChild(add);
+  fixedBox.appendChild(add);
+
+  let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id));
+  if(customProjs.length > 0){
+    projBox.style.display = "flex";
+    customProjs.forEach(p => {
+      let b = document.createElement("button");
+      b.className = "tab" + (p.id === curId ? " active" : "");
+      b.innerText = p.name;
+      b.onclick = () => { curId = p.id; renderTabs(); renderChat(); };
+      projBox.appendChild(b);
+    });
+  } else {
+    projBox.style.display = "none";
+  }
 }
 
 function makeChip(label, onclickFn, extraClass){
@@ -784,304 +802,3 @@ function copyLastBotMsg(){
 }
 """
 # === [PART 6/8] END ===
-
-# === [PART 7/8] START ===
-HTML_JS_2 = """
-function addMsg(t, cls){
-  let c = document.getElementById("chat"), d = document.createElement("div");
-  d.className = "msg " + cls; d.innerText = t; c.appendChild(d); c.scrollTop = c.scrollHeight;
-  return d;
-}
-
-async function quick(cmd){ await sendPayload(cmd, []); }
-
-async function sendMsg(){
-  let inp = document.getElementById("txt"), fileInp = document.getElementById("imgs");
-  let t = inp.value.trim(), files = Array.from(fileInp.files || []);
-  if(!t && !files.length) return;
-  let b64s = [];
-  for(let f of files) b64s.push(await compressImage(f));
-  fileInp.value = ""; updateImgBadge();
-  await sendPayload(t, b64s);
-}
-
-async function sendPayload(t, b64s){
-  if(isSending) return;
-  let p = getProj(curId);
-  if(!p) return;
-  if(!t && !b64s.length) return;
-
-  isSending = true;
-  document.getElementById("sendBtn").disabled = true;
-  document.getElementById("txt").value = "";
-
-  let uShow = t || ("📷 [已傳送 " + b64s.length + " 張圖片]");
-  addMsg(uShow, "u");
-  p.msgs = p.msgs || [];
-  p.msgs.push({role: "u", text: uShow});
-  let waitBubble = addMsg("⏳ 處理中...", "b");
-
-  try {
-    let r = await fetch("/api/chat", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({pin: pin, text: t, imgs: b64s, proj: {id: p.id, name: p.name, mode: p.mode, persona: p.persona}})
-    });
-    let d = await r.json();
-    let rep = d.reply || "⚠️ 無回應";
-    waitBubble.innerText = rep;
-    p.msgs.push({role: "b", text: rep});
-  } catch(e) {
-    waitBubble.innerText = "⚠️ 網絡錯誤：" + e.message;
-  } finally {
-    isSending = false;
-    document.getElementById("sendBtn").disabled = false;
-    let c = document.getElementById("chat");
-    c.scrollTop = c.scrollHeight;
-  }
-}
-
-function closeCurrentProject(){
-  let p = getProj(curId);
-  if(!p || !confirm("要收起「" + p.name + "」分頁嗎？（所有雲端對話仍保留，隨時可在「➕ Project」重開）")) return;
-  if(!closedTabs.includes(curId)) closedTabs.push(curId);
-  localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
-  curId = "record";
-  renderTabs(); renderChat();
-}
-
-function closeModal(){ document.getElementById("projModal").style.display = "none"; }
-
-function openProjectManager(){
-  let list = document.getElementById("projList");
-  list.innerHTML = "";
-  let newBtn = document.createElement("button");
-  newBtn.className = "new-btn";
-  newBtn.innerText = "✨ 建立全新 Project";
-  newBtn.onclick = createNewProject;
-  list.appendChild(newBtn);
-
-  let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id));
-  if(!customProjs.length){
-    let empty = document.createElement("div");
-    empty.style.cssText = "color:#94a3b8;font-size:13px;text-align:center;padding:16px 0";
-    empty.innerText = "尚無自訂 Project，按上方按鈕即可建立！";
-    list.appendChild(empty);
-  } else {
-    customProjs.forEach(p => {
-      let isClosed = closedTabs.includes(p.id);
-      let row = document.createElement("div");
-      row.className = "p-item";
-
-      let info = document.createElement("div");
-      info.className = "p-info";
-      info.innerHTML = `<div class="p-title">${isClosed ? "📁" : "🟢"} ${p.name}</div><div class="p-sub">${isClosed ? "已收起" : "開啟中"}・${(p.msgs || []).length} 則紀錄${p.persona ? "・" + p.persona : ""}</div>`;
-      info.onclick = () => {
-        closedTabs = closedTabs.filter(x => x !== p.id);
-        localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
-        curId = p.id;
-        closeModal(); renderTabs(); renderChat();
-      };
-
-      let acts = document.createElement("div");
-      acts.className = "p-acts";
-
-      let renBtn = document.createElement("button");
-      renBtn.className = "p-btn";
-      renBtn.innerText = "✏️";
-      renBtn.title = "改名";
-      renBtn.onclick = () => renameProject(p);
-
-      let delBtn = document.createElement("button");
-      delBtn.className = "p-btn del";
-      delBtn.innerText = "🗑️";
-      delBtn.title = "徹底刪除";
-      delBtn.onclick = () => deleteProject(p);
-
-      acts.appendChild(renBtn);
-      acts.appendChild(delBtn);
-      row.appendChild(info);
-      row.appendChild(acts);
-      list.appendChild(row);
-    });
-  }
-  document.getElementById("projModal").style.display = "flex";
-}
-
-async function createNewProject(){
-  let name = prompt("請輸入新 Project 名稱（例如：爆旋陀螺）：");
-  if(!name || !name.trim()) return;
-  let persona = prompt("設定 AI 專屬角色或背景（可留空，例如：專業爆旋陀螺玩家）：") || "";
-  let pid = "proj_" + Date.now();
-  let newP = {id: pid, name: name.trim(), mode: "consultant", persona: persona.trim(), msgs: []};
-  projects[pid] = newP;
-  curId = pid;
-  closeModal(); renderTabs(); renderChat();
-  await fetch("/api/new_proj", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({pin: pin, proj: newP})
-  });
-}
-
-async function renameProject(p){
-  let newName = prompt("請輸入新的 Project 名稱：", p.name);
-  if(!newName || !newName.trim() || newName.trim() === p.name) return;
-  p.name = newName.trim();
-  renderTabs();
-  if(curId === p.id) renderChat();
-  openProjectManager();
-  await fetch("/api/rename_proj", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({pin: pin, id: p.id, name: p.name})
-  });
-}
-
-async function deleteProject(p){
-  if(!confirm("⚠️ 確定要徹底刪除「" + p.name + "」嗎？\\n此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
-  delete projects[p.id];
-  closedTabs = closedTabs.filter(x => x !== p.id);
-  localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
-  if(curId === p.id) curId = "record";
-  renderTabs(); renderChat(); openProjectManager();
-  await fetch("/api/delete_proj", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({pin: pin, id: p.id})
-  });
-}
-
-loadAll(false);
-</script></body></html>"""
-
-HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
-# === [PART 7/8] END ===
-
-# === [PART 8/8] START ===
-def build_genie_png():
-    import zlib, struct, math
-    w, h = 192, 192
-    cx, cy = 96.0, 96.0
-    pts = []
-    for i in range(10):
-        ang = math.radians(-90 + i * 36)
-        r = 54.0 if i % 2 == 0 else 25.0
-        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-
-    segs = []
-    for i in range(10):
-        p1, p2 = pts[i], pts[(i + 1) % 10]
-        segs.append((p1[0], p1[1], p2[0], p2[1]))
-
-    rays = []
-    for k in range(5):
-        ang = math.radians(-54 + k * 72)
-        rays.append((cx + 46.0 * math.cos(ang), cy + 46.0 * math.sin(ang), cx + 72.0 * math.cos(ang), cy + 72.0 * math.sin(ang)))
-
-    def seg_dist(px, py, x1, y1, x2, y2):
-        dx, dy = x2 - x1, y2 - y1
-        l2 = dx * dx + dy * dy
-        t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2)) if l2 > 0 else 0.0
-        return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
-
-    raw = bytearray()
-    for y in range(h):
-        raw.append(0)
-        for x in range(w):
-            r_acc, g_acc, b_acc = 0, 0, 0
-            for sy in (0.25, 0.75):
-                for sx in (0.25, 0.75):
-                    px, py = x + sx, y + sy
-                    min_star = min(seg_dist(px, py, x1, y1, x2, y2) for x1, y1, x2, y2 in segs)
-                    min_ray = min(seg_dist(px, py, r1, r2, r3, r4) for r1, r2, r3, r4 in rays)
-                    if min_star <= 5.2 or min_ray <= 4.6:
-                        r_acc += 217
-                        g_acc += 119
-                        b_acc += 6
-                    else:
-                        r_acc += 255
-                        g_acc += 251
-                        b_acc += 235
-            raw.extend((r_acc // 4, g_acc // 4, b_acc // 4, 255))
-
-    def chunk(tag, data):
-        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
-    ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
-
-def check_pin(req_pin):
-    expected = os.environ.get("APP_PIN", "").strip()
-    return (not expected) or (str(req_pin or "").strip() == expected)
-
-@app.route("/icon.png")
-def genie_icon():
-    from flask import Response
-    return Response(build_genie_png(), mimetype="image/png")
-
-@app.route("/manifest.json")
-def genie_manifest():
-    return jsonify({
-        "name": "Genie",
-        "short_name": "Genie",
-        "start_url": "/app",
-        "display": "standalone",
-        "background_color": "#0f172a",
-        "theme_color": "#1e293b",
-        "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
-    })
-
-@app.route("/")
-@app.route("/app")
-def index():
-    return HTML_APP
-
-@app.route("/api/dash")
-def api_dash():
-    if not check_pin(request.args.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    projects = load_cloud_projects()
-    return jsonify({"projects": projects})
-
-@app.route("/api/new_proj", methods=["POST"])
-def api_new_proj():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    proj = data.get("proj") or {}
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
-    save_chat_turn(proj.get("id", ""), proj.get("name", ""), proj.get("persona", ""), "b", "已建立專案", ts_str)
-    return jsonify({"ok": True})
-
-@app.route("/api/rename_proj", methods=["POST"])
-def api_rename_proj():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    rename_cloud_project(data.get("id", ""), data.get("name", ""))
-    return jsonify({"ok": True})
-
-@app.route("/api/delete_proj", methods=["POST"])
-def api_delete_proj():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    delete_cloud_project(data.get("id", ""))
-    return jsonify({"ok": True})
-
-@app.route("/api/chat", methods=["POST"])
-def api_chat():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    try:
-        rep = process_message("default_user", data.get("text", ""), data.get("imgs", []), data.get("proj"))
-        return jsonify({"reply": rep})
-    except Exception as e:
-        return jsonify({"reply": f"⚠️ 系統錯誤：{str(e)}"})
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
-# === [PART 8/8] END ===
