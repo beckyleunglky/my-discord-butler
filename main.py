@@ -492,7 +492,6 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     return rep
 # === [PART 4B/5] END ===
 
-
 # === [PART 5A/5] START ===
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
@@ -616,8 +615,6 @@ function closeCurrentProject(){
 }
 """
 # === [PART 5B/5] END ===
-
-
 
 
 
@@ -818,3 +815,4 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 5D/5] END ===
+
