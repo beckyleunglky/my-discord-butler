@@ -708,6 +708,11 @@ def build_genie_png():
         r = 54.0 if i % 2 == 0 else 25.0
         pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
 
+    segs = []
+    for i in range(10):
+        p1, p2 = pts[i], pts[(i + 1) % 10]
+        segs.append((p1[0], p1[1], p2[0], p2[1]))
+
     rays = []
     for k in range(5):
         ang = math.radians(-54 + k * 72)
@@ -727,7 +732,7 @@ def build_genie_png():
             for sy in (0.25, 0.75):
                 for sx in (0.25, 0.75):
                     px, py = x + sx, y + sy
-                    min_star = min(seg_dist(px, py, pts[i], pts[i], pts[(i + 1) % 10], pts[(i + 1) % 10]) for i in range(10))
+                    min_star = min(seg_dist(px, py, x1, y1, x2, y2) for x1, y1, x2, y2 in segs)
                     min_ray = min(seg_dist(px, py, r1, r2, r3, r4) for r1, r2, r3, r4 in rays)
                     if min_star <= 5.2 or min_ray <= 4.6:
                         r_acc += 217
