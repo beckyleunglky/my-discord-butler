@@ -267,7 +267,6 @@ def check_date_spend_query(text, history, cur_date):
 # === [PART 3/5] END ===
 
 
-
 # === [PART 4A/5] START ===
 RECORD_PROMPT = """你係私人生活助手 Genie。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
@@ -287,7 +286,7 @@ CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人 Consultan
 嚴格輸出純 JSON：{"reply": "你的回覆"}
 要求：
 1. 若系統有提供「專屬 Project 人設/目標」，優先按該角色與目標協助用戶；否則以貼心、自然、地道、有人情味嘅香港廣東話陪用戶傾計、分析或給建議。
-2. 善用系統提供嘅全表統計、最近3日飲食（蛋白質/鐵質/Kcal）/體重/開支/護膚明細同對話上下文，自然融入對話。
+2. 系統提供嘅全表統計與最近3日紀錄只作「暗中背景參考」，除非用戶主動問起「今日欠幾多／進度如何／統計」，否則傾計或給飲食建議時，絕對唔好主動報出今日欠幾多蛋白質、鐵質、卡路里或開支數字，直接自然給出建議或回應話題即可。
 3. 絕不要求用戶回覆 ok 入表。"""
 
 def load_cloud_projects():
@@ -357,6 +356,8 @@ def get_live_gemini_models(m_host, m_key):
         pass
     return ["gemini-flash-latest"]
 # === [PART 4A/5] END ===
+
+
 
 
 # === [PART 4B/5] START ===
