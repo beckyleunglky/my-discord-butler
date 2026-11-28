@@ -493,12 +493,9 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
 # === [PART 4B/5] END ===
 
 
-
-
-
 # === [PART 5A/5] START ===
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#f472b6">
+<meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Genie">
@@ -508,16 +505,16 @@ HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="view
 <title>Genie</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
-.tabs{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center;z-index:10}
-.tab{background:#1e293b;color:#cbd5e1;border:1px solid #334155;padding:6px 12px;border-radius:18px;font-size:13px;white-space:nowrap;cursor:pointer}
+.tabs{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b;border-bottom:1px solid #334155;align-items:center;z-index:10}
+.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:6px 12px;border-radius:18px;font-size:13px;white-space:nowrap;cursor:pointer}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
 .tab.add{background:#059669;color:#fff;border:none;font-weight:700}
 #chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#1e293b}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
+.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px 4px;overflow-x:auto;background:#1e293b;border-top:1px solid #334155}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
 .chip.danger{background:#991b1b;color:#fff}
-.inp{flex-shrink:0;display:flex;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:none;background:#0f172a;color:#fff;font-size:15px}
+.inp{flex-shrink:0;display:flex;gap:8px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
 button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
 </style></head><body>
 <div class="tabs" id="tabs"></div>
@@ -529,11 +526,12 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px
 """
 # === [PART 5A/5] END ===
 
+
 # === [PART 5B/5] START ===
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
-let projects = {}, curId = localStorage.getItem("butler_cur_tab") || "record";
+let projects = {}, curId = "record";
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
 function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
@@ -545,7 +543,7 @@ async function loadAll(){
     if(!r.ok) throw new Error("HTTP " + r.status);
     let d = await r.json();
     projects = d.projects || {};
-    if(!getProj(curId) || closedTabs.includes(curId)) curId = "record";
+    curId = "record";
     renderTabs(); renderChat();
   } catch(e) {
     document.getElementById("chat").innerHTML = "";
@@ -555,12 +553,20 @@ async function loadAll(){
 
 function renderTabs(){
   let box = document.getElementById("tabs"); box.innerHTML = "";
+  let ordered = [];
+  let pRec = getProj("record"), pAdv = getProj("advisor");
+  if(pRec) ordered.push(pRec);
+  if(pAdv) ordered.push(pAdv);
   Object.values(projects).forEach(p => {
-    if(closedTabs.includes(p.id)) return;
+    if(p.id !== "record" && p.id !== "advisor" && !closedTabs.includes(p.id)){
+      ordered.push(p);
+    }
+  });
+  ordered.forEach(p => {
     let b = document.createElement("button");
     b.className = "tab" + (p.id === curId ? " active" : "");
     b.innerText = p.name;
-    b.onclick = () => { curId = p.id; localStorage.setItem("butler_cur_tab", curId); renderTabs(); renderChat(); };
+    b.onclick = () => { curId = p.id; renderTabs(); renderChat(); };
     box.appendChild(b);
   });
   let add = document.createElement("button");
@@ -606,11 +612,14 @@ function closeCurrentProject(){
   if(!closedTabs.includes(curId)) closedTabs.push(curId);
   localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
   curId = "record";
-  localStorage.setItem("butler_cur_tab", curId);
   renderTabs(); renderChat();
 }
 """
 # === [PART 5B/5] END ===
+
+
+
+
 
 # === [PART 5C/5] START ===
 HTML_JS_2 = """async function openOrCreateProject(){
@@ -767,7 +776,7 @@ def genie_manifest():
         "start_url": "/app",
         "display": "standalone",
         "background_color": "#0f172a",
-        "theme_color": "#d97706",
+        "theme_color": "#1e293b",
         "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
     })
 
