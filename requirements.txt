@@ -1,6 +1,6 @@
-requests
-pytz
 flask
-Pillow
-PyNaCl
+gspread
+google-auth
+google-generativeai
+pytz
 gunicorn
