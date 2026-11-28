@@ -1,498 +1,595 @@
-# === [PART 1/5] START ===
-import os, re, json, base64, threading, itertools, urllib.parse
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
-import pytz, requests
-from flask import Flask, request, jsonify, render_template_string
-
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
-GAS_WEBAPP_URL = os.environ.get("GAS_WEBAPP_URL")
-APP_PIN = os.environ.get("APP_PIN", "1234")
+# === [PART 1/6] START: 核心設定、防過期模型、雲端專案讀寫/改名/刪除 ===
+import os
+import json
+import re
+import base64
+from datetime import datetime
+import pytz
+from flask import Flask, request, jsonify, Response
+import gspread
+from google.oauth2.service_account import Credentials
+from google import genai
+from google.genai import types
 
 app = Flask(__name__)
-WRITE_LOCK = threading.Lock()
-PENDING_ACTIONS = {}
 
-PAYMENT_METHODS = ["八達通", "現金", "Earn more", "BOC 0012", "Easy", "Red", "Clear", "TB"]
-SIMP_TO_TRAD = {
-    "体脂率": "體脂率", "体脂": "體脂率", "内脏脂肪等级": "內臟脂肪等級", "内脏脂肪": "內臟脂肪等級",
-    "基础代谢率": "基礎代謝率", "基础代谢": "基礎代謝率", "心脏指数": "心臟指數", "体水分": "體水分",
-    "体年龄": "體年齡", "去脂体重": "去脂體重", "皮下脂肪率": "皮下脂肪率", "骨骼肌率": "骨骼肌率",
-    "蛋白质": "蛋白質", "体重": "體重", "肌肉量": "肌肉量", "脂肪量": "脂肪量", "骨量": "骨量", "心率": "心率"
-}
-# === [PART 1/5] END ===
+# 1. 永久防過期模型清單（支援 Render 環境變數 GEMINI_MODEL 隨時手動覆蓋，否則自動使用最新動態別名與後備清單）
+def get_model_candidates():
+    env_model = os.environ.get("GEMINI_MODEL", "").strip()
+    base_list = [
+        "gemini-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.0-flash"
+    ]
+    if env_model and env_model not in base_list:
+        return [env_model] + base_list
+    return base_list
 
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
-# === [PART 2/5] START ===
-def col(row, idx):
-    return next(itertools.islice(row, idx, idx + 1), "")
+SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "").strip()
+CREDS_JSON = os.environ.get("GOOGLE_CREDENTIALS_JSON", "").strip()
 
-def to_trad(text):
-    s = str(text).strip()
-    for k, v in SIMP_TO_TRAD.items():
-        s = s.replace(k, v)
-    return s.replace("岁", "歲")
+def get_gspread_client():
+    if not CREDS_JSON:
+        raise ValueError("缺少 GOOGLE_CREDENTIALS_JSON 環境變數")
+    info = json.loads(CREDS_JSON)
+    scopes = [
+        "https://googleapis.com",
+        "https://googleapis.com"
+    ]
+    creds = Credentials.from_service_account_info(info, scopes=scopes)
+    return gspread.authorize(creds)
 
-def norm_date(val):
-    s = str(val).strip()
-    if "T" in s and s.endswith("Z"):
-        try:
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00")) + timedelta(hours=8)
-            return dt.strftime("%Y-%m-%d")
-        except Exception:
-            pass
-    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
-    return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else s
+def get_spreadsheet():
+    gc = get_gspread_client()
+    return gc.open_by_key(SHEET_ID)
 
-def parse_num(val):
-    m = re.search(r"[-+]?[\d.]+", str(val))
-    return float(m.group()) if m else 0.0
-
-def lookup_saved_fare(text, history):
-    clean_in = re.sub(r"(\d{1,2}月\d{1,2}[日號]?|\d{1,2}[:：點時]\d{0,2}|八達通|現金|地鐵|港鐵|巴士|小巴|的士|[，,。.\s])", "", text)
-    if len(clean_in) < 2:
-        return ""
-    for r in reversed(history.get("accounting", [])):
-        if isinstance(r, list) and len(r) >= 6 and str(col(r, 1)).strip() == "行":
-            hist_item = str(col(r, 2)).strip()
-            amt = parse_num(col(r, 5))
-            if amt > 0 and clean_in in hist_item.replace(" ", ""):
-                return f"常用車資記憶（{hist_item}）：${amt}"
-    return ""
-
-def fetch_sheet(name):
+def get_or_create_ws(ss, title, headers):
     try:
-        r = requests.get(GAS_WEBAPP_URL, params={"sheet": name}, timeout=10)
-        if r.status_code == 200:
-            d = r.json()
-            if isinstance(d, list):
-                return name, d
-            if isinstance(d, dict):
-                return name, d.get("values") or d.get("data") or []
-    except Exception:
-        pass
-    return name, []
-
-def read_all_sheets():
-    sheets = ["intake", "medical record", "accounting", "skincare", "chat_logs"]
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        return dict(ex.map(fetch_sheet, sheets))
-
-def write_rows(sheet, rows):
-    with WRITE_LOCK:
-        try:
-            clean, seen = [], set()
-            if sheet == "medical record":
-                _, existing = fetch_sheet("medical record")
-                for r in existing:
-                    if isinstance(r, list) and len(r) >= 3:
-                        seen.add(f"{norm_date(col(r, 0))}|{to_trad(col(r, 1))}|{to_trad(col(r, 2))}")
-            for row in rows:
-                if sheet == "medical record" and len(row) >= 4:
-                    d_s, c_s, i_s, v_s = norm_date(col(row, 0)), to_trad(col(row, 1)), to_trad(col(row, 2)), to_trad(col(row, 3))
-                    key = f"{d_s}|{c_s}|{i_s}"
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    clean.append([d_s, c_s, i_s, v_s])
-                else:
-                    clean.append(row)
-            if not clean:
-                return True
-            res = requests.post(GAS_WEBAPP_URL, json={"action": "append", "sheet": sheet, "rows": clean}, timeout=15)
-            return res.status_code == 200
-        except Exception:
-            return False
-# === [PART 2/5] END ===
-
-
-# === [PART 3/5] START ===
-def filter_recent_3_days(history, cur_date):
-    try:
-        base_dt = datetime.strptime(cur_date, "%Y-%m-%d")
-        valid_dates = {(base_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(3)}
-    except Exception:
-        valid_dates = {cur_date}
-    trimmed = {}
-    for k, rows in history.items():
-        recent = [r for r in rows if isinstance(r, list) and len(r) > 0 and norm_date(col(r, 0)) in valid_dates]
-        trimmed[k] = list(itertools.islice(reversed(recent), 0, 25))[::-1]
-    return trimmed
-
-def compute_stats(history, cur_date):
-    cur_month = "".join(itertools.islice(cur_date, 0, 7))
-    p_sum, iron_sum, kcal_sum = 0.0, 0.0, 0.0
-    today_foods = []
-
-    for r in history.get("intake", []):
-        if not isinstance(r, list) or len(r) < 5:
-            continue
-        raw_d = str(col(r, 0)).strip()
-        d_clean = norm_date(raw_d)
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_clean):
-            m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", raw_d)
-            if m:
-                d_clean = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
-        if d_clean == cur_date:
-            food_name = str(col(r, 2)).strip()
-            p_val = parse_num(col(r, 4))
-            i_val = parse_num(col(r, 5)) if len(r) > 5 else 0.0
-            k_val = parse_num(col(r, 6)) if len(r) > 6 else 0.0
-            p_sum += p_val
-            iron_sum += i_val
-            kcal_sum += k_val
-            today_foods.append(f"{food_name}(P:{p_val}g, Fe:{i_val}mg, {k_val}kcal)")
-
-    weight = None
-    blood_records = {}
-    for r in reversed(history.get("medical record", [])):
-        if not isinstance(r, list) or len(r) < 4:
-            continue
-        d_m = norm_date(col(r, 0))
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_m):
-            continue
-        cat_m = to_trad(col(r, 1))
-        item_m = to_trad(col(r, 2))
-        val_raw = to_trad(col(r, 3))
-        item_low = item_m.strip().lower()
-        cat_low = cat_m.strip().lower()
-        if any(k in item_low for k in ("體重", "weight")) or any(k in cat_low for k in ("磅重", "body measurement", "體格測量")):
-            if weight is None and item_low in ("體重", "weight", "體重(kg)", "body weight"):
-                w = parse_num(val_raw)
-                if 30.0 <= w <= 250.0:
-                    weight = w
-        elif item_m and item_m not in blood_records:
-            blood_records[item_m] = {"cat": cat_m, "date": d_m, "value": val_raw, "num": parse_num(val_raw)}
-
-    target_p = round(weight * 1.6, 1) if weight else 85.0
-    target_kcal = round(weight * 28.0, 0) if weight else 1600.0
-    target_iron = 15.0
-    health_notes = ["膽固醇管理重點：補鐵及蛋白質時優先選低飽和脂肪食材（瘦肉、魚、豆類），避免動物內臟及高脂加工肉"]
-
-    for k, info in blood_records.items():
-        kl = k.lower()
-        num_v = info.get("num", 0.0)
-        if any(w in kl for w in ("血紅素", "血色素", "haemoglobin", "hemoglobin", "hb")) and 0 < num_v < 11.7:
-            target_iron = 20.0
-            health_notes.insert(0, f"最新{k}({info.get('value')})低於參考值，每日鐵質目標已自動上調至 20mg")
-        elif any(w in kl for w in ("鐵蛋白", "ferritin")) and 0 < num_v < 45.0:
-            if target_iron < 18.0:
-                target_iron = 18.0
-                health_notes.insert(0, f"最新{k}({info.get('value')})偏近下限，每日鐵質目標已自動上調至 18mg")
-        elif any(w in kl for w in ("iron saturation", "鐵飽和度")) and 0 < num_v < 14.0:
-            if target_iron < 18.0:
-                target_iron = 18.0
-                health_notes.insert(0, f"最新{k}({info.get('value')})偏低，每日鐵質目標已自動上調至 18mg")
-
-    today_spend, month_spend = 0.0, 0.0
-    cat_month, stock_map = {}, {}
-    used_pays = set(PAYMENT_METHODS)
-
-    for r in history.get("accounting", []):
-        if not isinstance(r, list) or len(r) < 6:
-            continue
-        d_str = norm_date(col(r, 0))
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
-            continue
-        cat, item = str(col(r, 1)).strip(), str(col(r, 2)).strip()
-        amt = parse_num(col(r, 5))
-        pay = str(col(r, 6)).strip() if len(r) > 6 else ""
-        stk = parse_num(col(r, 7)) if len(r) > 7 else 0.0
-
-        if pay and pay not in ["-", "未註明"]:
-            used_pays.add(pay)
-        if d_str == cur_date:
-            today_spend += amt
-        if d_str.startswith(cur_month):
-            month_spend += amt
-            cat_month[cat] = round(cat_month.get(cat, 0.0) + amt, 1)
-        if stk != 0 and item:
-            stock_map[item] = round(stock_map.get(item, 0.0) + stk, 1)
-
-    return {
-        "today_intake_count": len(today_foods),
-        "today_intake_items": today_foods,
-        "protein_today": round(p_sum, 1),
-        "protein_target": target_p,
-        "protein_left": round(max(0.0, target_p - p_sum), 1),
-        "iron_today": round(iron_sum, 1),
-        "iron_target": target_iron,
-        "iron_left": round(max(0.0, target_iron - iron_sum), 1),
-        "kcal_today": round(kcal_sum, 1),
-        "kcal_target": target_kcal,
-        "kcal_left": round(max(0.0, target_kcal - kcal_sum), 1),
-        "weight_kg": weight,
-        "target_formula": f"體重 {weight}kg × 1.6g 蛋白 / × 28 kcal" if weight else "未讀取到體重，暫用預設值",
-        "health_focus": health_notes,
-        "latest_blood_tests": {f"[{v['cat']}]{k}": f"{v['value']} ({v['date']})" for k, v in blood_records.items()},
-        "today_spend": round(today_spend, 1),
-        "month_spend": round(month_spend, 1),
-        "month_by_cat": cat_month,
-        "stock": {k: v for k, v in stock_map.items() if v != 0},
-        "payment_methods": sorted(list(used_pays))
-    }
-
-def check_date_spend_query(text, history, cur_date):
-    if not any(k in text for k in ["消費", "用咗幾多", "洗咗幾多", "開支", "食咗幾多錢", "使咗幾多"]):
-        return None
-    target_d = None
-    if "今日" in text or "今天" in text:
-        target_d = cur_date
-    elif "尋日" in text or "昨天" in text or "昨日" in text:
-        target_d = (datetime.strptime(cur_date, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
-    else:
-        m = re.search(r"(\d{1,2})月(\d{1,2})[日號]?", text)
-        if m:
-            year_prefix = "".join(itertools.islice(cur_date, 0, 4))
-            target_d = f"{year_prefix}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
-    if not target_d:
-        return None
-
-    by_cat, total = {}, 0.0
-    for r in history.get("accounting", []):
-        if isinstance(r, list) and len(r) >= 6 and norm_date(col(r, 0)) == target_d:
-            cat = str(col(r, 1)).strip() or "其他"
-            amt = parse_num(col(r, 5))
-            if amt > 0:
-                by_cat[cat] = round(by_cat.get(cat, 0.0) + amt, 1)
-                total = round(total + amt, 1)
-
-    if "食" in text:
-        return f"📅 {target_d} 飲食總消費：${by_cat.get('食', 0.0)}"
-    if not by_cat:
-        return f"📅 {target_d} 暫無消費紀錄（總額：$0.0）。"
-    lines = [f"📅 {target_d} 分類消費明細："] + [f"• {c}：${v}" for c, v in by_cat.items()] + [f"💰 總消費：${total}"]
-    return "\n".join(lines)
-# === [PART 3/5] END ===
-
-
-# === [PART 4A/5] START ===
-RECORD_PROMPT = """你係私人生活助手 Genie。嚴格輸出純 JSON（不加任何多餘解釋文字）：
-{"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
-規則：
-1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
-2. medical record(4欄): 日期|類別(Body Measurement 或 報告化驗大類如CBC/Iron Profile/TFTN/COR/Hormone/LFT/Lipid Profile)|項目|數值(連單位)。同日同項目去重。
-3. accounting(8欄): 日期|消費類別(食/衣/住/行/娛樂/教育/醫療與保健/個人護理)|項目|數量|單價|總金額|付款方式|出/入庫(+數量/-數量/0)。
-   - 若系統已提供「常用車資記憶」（如 $9.2），直接採用該銀碼出預覽；若無寫銀碼且無常用車資記憶，將「總金額」列入 missing。
-   - 若消費無寫付款方式（非純出庫），將「付款方式」列入 missing；若有寫則標準化為可用付款方式。
-   - 開新產品或用完產品同步寫一筆出庫（單價0,總金額0,付款方式-,出/入庫-1）。
-4. skincare(5欄): 日期|早/晚|使用產品|使用儀器mode(無則無)|皮膚狀況(無則-)。
-5. 若用戶同時輸入飲食與銀碼（如晚餐滑蛋豬扒丼$67八達通），必須同時生成 intake 與 accounting 兩筆 writes 預覽。
-6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
-7. 若 intent 為 query（詢問建議/閒聊/每日營養分析），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答（如查詢今日分析，必須同時列出蛋白質、鐵質及卡路里 Kcal 攝取與目標對比）。"""
-
-CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人 Consultant 兼助手 Genie（唯讀模式：你只會讀取用戶 Google Sheets 數據作參考，絕對不會寫入或修改任何表格）。
-嚴格輸出純 JSON：{"reply": "你的回覆"}
-要求：
-1. 若系統有提供「專屬 Project 人設/目標」，優先按該角色與目標協助用戶；否則以貼心、自然、地道、有人情味嘅香港廣東話陪用戶傾計、分析或給建議。
-2. 系統提供嘅全表統計與最近3日紀錄只作「暗中背景參考」，除非用戶主動問起「今日欠幾多／進度如何／統計」，否則傾計或給飲食建議時，絕對唔好主動報出今日欠幾多蛋白質、鐵質、卡路里或開支數字，直接自然給出建議或回應話題即可。
-3. 絕不要求用戶回覆 ok 入表。"""
+        ws = ss.worksheet(title)
+    except gspread.WorksheetNotFound:
+        ws = ss.add_worksheet(title=title, rows=1000, cols=len(headers) + 2)
+        ws.append_row(headers)
+    return ws
 
 def load_cloud_projects():
-    _, rows = fetch_sheet("chat_logs")
     projects = {
-        "record": {"id": "record", "name": "📝 Record", "mode": "record", "persona": "", "msgs": []},
-        "advisor": {"id": "advisor", "name": "💬 Consultant", "mode": "chat", "persona": "貼心私人生活與健康理財 Consultant", "msgs": []}
+        "record": {
+            "id": "record",
+            "name": "📝 Record",
+            "mode": "record",
+            "persona": "精準生活與健康數據記錄管家",
+            "msgs": []
+        },
+        "advisor": {
+            "id": "advisor",
+            "name": "💬 Consultant",
+            "mode": "advisor",
+            "persona": "全能生活、營養、理財與最新資訊顧問",
+            "msgs": []
+        },
+        "ocr": {
+            "id": "ocr",
+            "name": "🖼️ Image to Txt",
+            "mode": "ocr",
+            "persona": "高精度純文字光學辨識引擎",
+            "msgs": []
+        }
     }
-    for r in rows:
-        if not isinstance(r, list) or len(r) < 5:
-            continue
-        pid = str(col(r, 0)).strip()
-        if not pid or pid == "ProjectID":
-            continue
-        pname = str(col(r, 1)).strip() or pid
-        if pid == "record":
-            pname = "📝 Record"
-        elif pid == "advisor":
-            pname = "💬 Consultant"
-        persona = str(col(r, 2)).strip()
-        role = str(col(r, 3)).strip()
-        content = str(col(r, 4)).strip()
-        if pid not in projects:
-            projects[pid] = {"id": pid, "name": pname, "mode": "chat", "persona": persona, "msgs": []}
-        if persona:
-            projects[pid]["persona"] = persona
-        if role in ("u", "b") and content:
-            projects[pid]["msgs"].append({"role": role, "text": content})
-    for p in projects.values():
-        p["msgs"] = list(itertools.islice(reversed(p["msgs"]), 0, 40))[::-1]
+    try:
+        ss = get_spreadsheet()
+        ws = get_or_create_ws(ss, "chat_logs", ["timestamp", "proj_id", "proj_name", "persona", "role", "text"])
+        rows = ws.get_all_values()
+        for r in rows[1:]:
+            if len(r) < 6:
+                continue
+            ts, pid, pname, persona, role, text = r[0], r[1].strip(), r[2].strip(), r[3].strip(), r[4].strip(), r[5]
+            if not pid:
+                continue
+            if pid not in projects:
+                projects[pid] = {
+                    "id": pid,
+                    "name": pname or pid,
+                    "mode": "advisor",
+                    "persona": persona,
+                    "msgs": []
+                }
+            else:
+                if pid not in ("record", "advisor", "ocr") and pname:
+                    projects[pid]["name"] = pname
+                if persona:
+                    projects[pid]["persona"] = persona
+            if text != "__SYS_INIT__":
+                projects[pid]["msgs"].append({"role": role, "text": text, "ts": ts})
+        for pid in projects:
+            projects[pid]["msgs"] = projects[pid]["msgs"][-40:]
+    except Exception as e:
+        print("load_cloud_projects error:", e)
     return projects
 
-def save_chat_turn(pid, pname, persona, role, text, ts):
-    if text:
-        write_rows("chat_logs", [[pid, pname, persona, role, text, ts]])
-
-def get_live_groq_models(g_host, headers, need_vision):
+def save_chat_turn(pid, pname, persona, role, text, ts_str):
     try:
-        m_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/models", "", "", ""))
-        mr = requests.get(m_url, headers=headers, timeout=10)
-        if mr.status_code == 200:
-            ids = [x.get("id", "") for x in mr.json().get("data", []) if x.get("id")]
-            bad = ("whisper", "guard", "tts", "embed", "rerank", "orpheus")
-            chat_ids = [m for m in ids if not any(b in m.lower() for b in bad)]
-            if need_vision:
-                vis = [m for m in chat_ids if any(k in m.lower() for k in ("vision", "scout", "maverick", "llava"))]
-                return list(dict.fromkeys(vis + chat_ids))
-            top = [m for m in chat_ids if any(k in m.lower() for k in ("70b", "llama-4", "qwen", "gpt-oss"))]
-            return list(dict.fromkeys(top + chat_ids))
-    except Exception:
-        pass
-    return []
+        ss = get_spreadsheet()
+        ws = get_or_create_ws(ss, "chat_logs", ["timestamp", "proj_id", "proj_name", "persona", "role", "text"])
+        ws.append_row([ts_str, pid, pname, persona or "", role, text])
+    except Exception as e:
+        print("save_chat_turn error:", e)
 
-def get_live_gemini_models(m_host, m_key):
+def rename_cloud_project(pid, new_name):
+    ss = get_spreadsheet()
+    ws = get_or_create_ws(ss, "chat_logs", ["timestamp", "proj_id", "proj_name", "persona", "role", "text"])
+    rows = ws.get_all_values()
+    if len(rows) <= 1:
+        return
+    updated = False
+    for idx in range(1, len(rows)):
+        if len(rows[idx]) >= 3 and rows[idx][1].strip() == pid:
+            rows[idx][2] = new_name
+            updated = True
+    if updated:
+        ws.update(f"A1:F{len(rows)}", rows)
+
+def delete_cloud_project(pid):
+    ss = get_spreadsheet()
+    ws = get_or_create_ws(ss, "chat_logs", ["timestamp", "proj_id", "proj_name", "persona", "role", "text"])
+    rows = ws.get_all_values()
+    if len(rows) <= 1:
+        return
+    kept = [rows[0]] + [r for r in rows[1:] if len(r) < 2 or r[1].strip() != pid]
+    ws.clear()
+    if kept:
+        ws.update(f"A1:F{len(kept)}", kept)
+# === [PART 1/6] END ===
+
+
+# === [PART 2/6] START: Sheets 數據讀取、Inventory 流水結餘、四行 Daily Analysis ===
+def get_hk_now():
+    return datetime.now(pytz.timezone("Asia/Hong_Kong"))
+
+def safe_float(val):
     try:
-        m_url = urllib.parse.urlunparse(("https", m_host, "/v1beta/models", "", f"key={m_key}", ""))
-        mr = requests.get(m_url, timeout=10)
-        if mr.status_code == 200:
-            res = []
-            for item in mr.json().get("models", []):
-                if "generateContent" in item.get("supportedGenerationMethods", []):
-                    name = item.get("name", "").replace("models/", "")
-                    if "flash" in name.lower() and "image" not in name.lower() and "tts" not in name.lower():
-                        res.append(name)
-            return list(dict.fromkeys(reversed(res)))
+        s = re.sub(r"[^\d.\-]", "", str(val or ""))
+        return float(s) if s else 0.0
     except Exception:
-        pass
-    return ["gemini-flash-latest"]
-# === [PART 4A/5] END ===
+        return 0.0
+
+def get_inventory_summary():
+    try:
+        ss = get_spreadsheet()
+        ws = get_or_create_ws(ss, "Inventory", ["日期", "項目", "出入庫數量", "剩餘"])
+        rows = ws.get_all_values()
+        if len(rows) <= 1:
+            return "📦 目前 Inventory 尚無任何出入庫紀錄。"
+        totals = {}
+        for r in rows[1:]:
+            if len(r) < 3:
+                continue
+            item = r[1].strip()
+            qty = safe_float(r[2])
+            if item:
+                totals[item] = totals.get(item, 0.0) + qty
+        if not totals:
+            return "📦 目前 Inventory 尚無有效項目。"
+        lines = ["📦 **目前庫存餘額清單**："]
+        for k, v in totals.items():
+            v_str = f"{int(v)}" if v.is_integer() else f"{v:.1f}"
+            lines.append(f"• {k}：{v_str}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"⚠️ 讀取 Inventory 失敗：{e}"
+
+def append_inventory_records(records, date_str):
+    if not records:
+        return []
+    ss = get_spreadsheet()
+    ws = get_or_create_ws(ss, "Inventory", ["日期", "項目", "出入庫數量", "剩餘"])
+    rows = ws.get_all_values()
+    next_row = len(rows) + 1
+    added_msgs = []
+    for rec in records:
+        item = str(rec.get("item", "")).strip()
+        delta = safe_float(rec.get("delta", 0))
+        if not item or delta == 0:
+            continue
+        formula = f'=SUMIF($B$2:B{next_row}, B{next_row}, $C$2:C{next_row})'
+        ws.append_row([date_str, item, delta, formula], value_input_option="USER_ENTERED")
+        sign = "+" if delta > 0 else ""
+        d_str = f"{int(delta)}" if delta.is_integer() else f"{delta:.1f}"
+        added_msgs.append(f"{item} ({sign}{d_str})")
+        next_row += 1
+    return added_msgs
+
+def get_daily_analysis_text(target_date=None):
+    hk_now = get_hk_now()
+    date_str = target_date or hk_now.strftime("%Y-%m-%d")
+    # 預設每日目標（可於 Sheets 設立 goals 分頁覆蓋：蛋白質 / 鐵質 / 水量 / 熱量）
+    goals = {"protein": 110.0, "iron": 15.0, "water": 2000.0, "kcal": 1800.0}
+    try:
+        ss = get_spreadsheet()
+        try:
+            g_ws = ss.worksheet("goals")
+            g_rows = g_ws.get_all_values()
+            for r in g_rows[1:]:
+                if len(r) >= 2:
+                    k, v = r[0].strip().lower(), safe_float(r[1])
+                    if v > 0:
+                        if "蛋白" in k or "protein" in k:
+                            goals["protein"] = v
+                        elif "鐵" in k or "iron" in k:
+                            goals["iron"] = v
+                        elif "水" in k or "water" in k:
+                            goals["water"] = v
+                        elif "熱量" in k or "卡" in k or "kcal" in k or "cal" in k:
+                            goals["kcal"] = v
+        except Exception:
+            pass
+
+        ws = ss.worksheet("intake")
+        rows = ws.get_all_values()
+        headers = [h.strip().lower() for h in rows[0]] if rows else []
+
+        def find_col(keywords, default_idx):
+            for i, h in enumerate(headers):
+                if any(kw in h for kw in keywords):
+                    return i
+            return default_idx
+
+        c_date = find_col(["日期", "date", "time"], 0)
+        c_kcal = find_col(["熱量", "卡", "kcal", "cal"], 2)
+        c_pro = find_col(["蛋白", "protein"], 3)
+        c_iron = find_col(["鐵", "iron"], 4)
+        c_water = find_col(["水", "water"], 5)
+
+        tot_pro = tot_iron = tot_water = tot_kcal = 0.0
+        for r in rows[1:]:
+            if len(r) <= c_date:
+                continue
+            if date_str in r[c_date]:
+                if len(r) > c_kcal:
+                    tot_kcal += safe_float(r[c_kcal])
+                if len(r) > c_pro:
+                    tot_pro += safe_float(r[c_pro])
+                if len(r) > c_iron:
+                    tot_iron += safe_float(r[c_iron])
+                if len(r) > c_water:
+                    tot_water += safe_float(r[c_water])
+
+        def fmt_line(label, cur, target, unit):
+            rem = max(0.0, target - cur)
+            c_s = f"{int(cur)}" if cur.is_integer() else f"{cur:.1f}"
+            t_s = f"{int(target)}" if target.is_integer() else f"{target:.1f}"
+            r_s = f"{int(rem)}" if rem.is_integer() else f"{rem:.1f}"
+            return f"{label}: {c_s}/{t_s}{unit}, 欠({r_s}{unit})"
+
+        return "\n".join([
+            f"📊 今日攝取進度（{date_str}）：",
+            fmt_line("蛋白質", tot_pro, goals["protein"], "g"),
+            fmt_line("鐵質", tot_iron, goals["iron"], "mg"),
+            fmt_line("水量", tot_water, goals["water"], "ml"),
+            fmt_line("熱量", tot_kcal, goals["kcal"], "kcal")
+        ])
+    except Exception as e:
+        return f"⚠️ 讀取今日數據失敗：{e}"
+
+def build_sheets_context_for_advisor():
+    try:
+        ss = get_spreadsheet()
+        daily_txt = get_daily_analysis_text()
+        inv_txt = get_inventory_summary()
+        acc_lines = []
+        try:
+            ws_acc = ss.worksheet("accounting")
+            rows = ws_acc.get_all_values()
+            for r in rows[-15:]:
+                acc_lines.append(" | ".join(r))
+        except Exception:
+            pass
+        return (
+            f"【用戶今日營養進度】\n{daily_txt}\n\n"
+            f"【用戶目前庫存】\n{inv_txt}\n\n"
+            f"【最近記帳紀錄】\n" + ("\n".join(acc_lines) if acc_lines else "暫無")
+        )
+    except Exception as e:
+        return f"（讀取 Sheets 摘要失敗：{e}）"
+# === [PART 2/6] END ===
 
 
-
-
-# === [PART 4B/5] START ===
-def clean_reply_text(txt):
-    if not txt:
-        return ""
-    s = str(txt).replace("\\r\\n", "\n").replace("\\n", "\n")
-    s = re.sub(r"\n{3,}", "\n\n", s)
-    return s.strip()
-
-def call_ai(prompt_text, img_b64_list=None, sys_prompt=RECORD_PROMPT):
-    import time
-    errs = []
-    g_key = os.environ.get("GROQ_API_KEY")
-    m_key = os.environ.get("GEMINI_API_KEY")
-
-    if g_key:
-        g_host = "".join(["api", ".groq", ".com"])
-        groq_url = urllib.parse.urlunparse(("https", g_host, "/openai/v1/chat/completions", "", "", ""))
-        headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
-        content = [{"type": "text", "text": prompt_text}]
-        for item in (img_b64_list or []):
-            content.append({"type": "image_url", "image_url": {"url": f"data:{item.get('mime','image/jpeg')};base64,{item.get('data','')}"}})
-        for m_id in itertools.islice(get_live_groq_models(g_host, headers, bool(img_b64_list)), 0, 4):
-            try:
-                payload = {
-                    "model": m_id,
-                    "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": content if img_b64_list else prompt_text}],
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0.4 if sys_prompt == CHAT_ONLY_PROMPT else 0.1
-                }
-                r = requests.post(groq_url, headers=headers, json=payload, timeout=20)
-                if r.status_code == 200:
-                    raw = r.json().get("choices", [{}]).pop(0).get("message", {}).get("content", "")
-                    s, e = raw.find("{"), raw.rfind("}")
-                    if s != -1 and e > s:
-                        return json.loads(raw[s:e+1])
-                else:
-                    errs.append(f"Groq({m_id}):{r.status_code}")
-            except Exception as ex:
-                errs.append(f"Groq:{str(ex)}")
-
-    if m_key:
-        m_host = "".join(["generativelanguage", ".googleapis", ".com"])
-        parts = [{"text": sys_prompt + "\n\n" + prompt_text}]
-        for item in (img_b64_list or []):
-            parts.append({"inline_data": {"mime_type": item.get("mime", "image/jpeg"), "data": item.get("data", "")}})
-        for model in itertools.islice(get_live_gemini_models(m_host, m_key), 0, 3):
-            try:
-                url = urllib.parse.urlunparse(("https", m_host, f"/v1beta/models/{model}:generateContent", "", f"key={m_key}", ""))
-                body = {"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4 if sys_prompt == CHAT_ONLY_PROMPT else 0.1}}
-                r = requests.post(url, json=body, timeout=25)
-                if r.status_code == 200:
-                    cands = r.json().get("candidates", [])
-                    if cands:
-                        txt = cands.pop(0).get("content", {}).get("parts", [{}]).pop(0).get("text", "")
-                        s, e = txt.find("{"), txt.rfind("}")
-                        if s != -1 and e > s:
-                            return json.loads(txt[s:e+1])
-                else:
-                    errs.append(f"Gemini({model}):{r.status_code}")
-                    time.sleep(1)
-            except Exception as ex:
-                errs.append(f"Gemini:{str(ex)}")
-
-    raise Exception("AI 服務繁忙 (" + ", ".join(errs) + ")")
-
-def process_message(user_id, text, img_b64_list=None, proj=None):
+# === [PART 3/6] START ===
+def handle_daily_analysis(sh):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
-    ts_str = f"{cur_date} {cur_time}"
-    proj = proj or {"id": "record", "name": "📝 Record", "mode": "record", "persona": ""}
-    pid, pname, mode, persona = proj.get("id", "record"), proj.get("name", "📝 Record"), proj.get("mode", "chat"), proj.get("persona", "")
-    clean_cmd = text.strip().lower()
+    today_str = hk_now.strftime("%Y-%m-%d")
+    ws = get_ws_ci(sh, "intake")
+    p_tot = fe_tot = w_tot = kcal_tot = 0.0
+    if ws:
+        rows = ws.get_all_values()
+        for r in rows[1:]:
+            if not r or today_str not in str(r[0]):
+                continue
+            p_tot += safe_float(r[3]) if len(r) > 3 else 0.0
+            fe_tot += safe_float(r[4]) if len(r) > 4 else 0.0
+            w_tot += safe_float(r[5]) if len(r) > 5 else 0.0
+            kcal_tot += safe_float(r[6]) if len(r) > 6 else 0.0
 
-    history = read_all_sheets()
-    stats = compute_stats(history, cur_date)
-    recent_3d = filter_recent_3_days(history, cur_date)
+    t_p, t_fe, t_w, t_kcal = get_daily_targets(sh)
 
-    past_msgs = [m for m in history.get("chat_logs", []) if isinstance(m, list) and len(m) >= 5 and str(col(m, 0)).strip() == pid]
-    recent_chat = "\n".join([f"{'用戶' if col(m,3)=='u' else '助手'}: {col(m,4)}" for m in itertools.islice(reversed(past_msgs), 0, 12)][::-1])
+    def fmt_line(name, cur, tgt, unit):
+        cur_s = f"{cur:g}"
+        tgt_s = f"{tgt:g}"
+        diff = round(tgt - cur, 1)
+        diff_s = f"{diff:g}" if diff > 0 else "0（已達標 ✅）"
+        return f"{name}: {cur_s}/{tgt_s}{unit}, 欠{diff_s}"
 
-    user_disp = text or f"[傳送 {len(img_b64_list or [])} 張相片]"
-    save_chat_turn(pid, pname, persona, "u", user_disp, ts_str)
+    return (
+        f"📊 今日攝取進度（{today_str}）：\n"
+        + fmt_line("蛋白質", round(p_tot, 1), t_p, "g") + "\n"
+        + fmt_line("鐵質", round(fe_tot, 1), t_fe, "mg") + "\n"
+        + fmt_line("水量", round(w_tot, 0), t_w, "ml") + "\n"
+        + fmt_line("熱量", round(kcal_tot, 0), t_kcal, "kcal")
+    )
 
-    if mode == "chat":
-        prompt = f"香港時間：{ts_str}\n專屬 Project 名稱：{pname}\n專屬 Project 人設/目標：{persona}\n排版要求：回覆必須使用清晰分段、短句與項目符號（•），每段之間空一行，直接先答核心結論，禁止長篇大論擠成一團。\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n用戶說：{text}"
-        res = call_ai(prompt, img_b64_list, sys_prompt=CHAT_ONLY_PROMPT)
-        rep = clean_reply_text(res.get("reply") or "收到！")
-        save_chat_turn(pid, pname, persona, "b", rep, ts_str)
+def handle_ocr_mode(text, imgs, ts_str):
+    save_chat_turn("ocr", "🖼️ Image to Txt", "", "u", text or "📷 [圖片轉文字]", ts_str)
+    if not imgs:
+        rep = "請先拍攝或選擇包含文字的圖片，我會立即為你準確提取文字。"
+        save_chat_turn("ocr", "🖼️ Image to Txt", "", "b", rep, ts_str)
         return rep
 
-    if clean_cmd in ["ok", "確認", "好", "入表", "yes"]:
-        pending = PENDING_ACTIONS.pop(user_id, None)
-        if not pending:
-            rep = "目前沒有待確認的紀錄。"
-        else:
-            ok_all = all(write_rows(w.get("sheet"), w.get("rows", [])) for w in pending if w.get("sheet") and w.get("rows"))
-            rep = "✅ 已正式寫入 Google Sheets！" if ok_all else "⚠️ 寫入失敗，請檢查連線。"
-        save_chat_turn(pid, pname, persona, "b", rep, ts_str)
-        return rep
+    prompt = (
+        "你是一個高精度 OCR 文字提取引擎。請極速、100% 準確地提取圖片中的所有文字（保留原本的繁體中文/英文/數字、換行與段落結構）。"
+        "絕對不要加任何開場白、解釋、總結或 Markdown 框線，直接輸出純文字結果即可。"
+    )
+    if text and text.strip() and text.strip() != "提取文字":
+        prompt += f"\n補充要求：{text.strip()}"
 
-    if clean_cmd in ["取消", "cancel", "唔要", "放棄"]:
-        PENDING_ACTIONS.pop(user_id, None)
-        rep = "🗑️ 已取消該筆待確認紀錄。"
-        save_chat_turn(pid, pname, persona, "b", rep, ts_str)
-        return rep
+    parts = [prompt]
+    for img_b64 in imgs:
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
-    if not img_b64_list:
-        spend_ans = check_date_spend_query(text, history, cur_date)
-        if spend_ans:
-            save_chat_turn(pid, pname, persona, "b", spend_ans, ts_str)
-            return spend_ans
+    rep = call_gemini_smart(parts, use_search=False, json_mode=False).strip()
+    save_chat_turn("ocr", "🖼️ Image to Txt", "", "b", rep, ts_str)
+    return rep
 
-    fare_hint = lookup_saved_fare(text, history)
-    prev_pending = PENDING_ACTIONS.get(user_id)
-    prompt = f"香港時間：{ts_str}\n可用付款方式：{stats.get('payment_methods')}\n常用車資記憶：{fare_hint}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n待確認上文：{json.dumps(prev_pending, ensure_ascii=False)}\n用戶輸入：{text}"
-    res = call_ai(prompt, img_b64_list, sys_prompt=RECORD_PROMPT)
+def handle_consultant_mode(sh, text, imgs, proj, ts_str):
+    pid = proj.get("id", "advisor")
+    pname = proj.get("name", "💬 Consultant")
+    persona = proj.get("persona", "")
+    save_chat_turn(pid, pname, persona, "u", text or "📷 [圖片]", ts_str)
 
-    if res.get("intent") == "query":
-        rep = clean_reply_text(res.get("reply") or "收到。")
-    elif res.get("missing"):
-        rep = f"⚠️ 請先補充以下資料再入表：**{ '、'.join(res.get('missing')) }**"
-    elif res.get("writes"):
-        PENDING_ACTIONS[user_id] = res.get("writes")
-        pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in res.get("writes") for r in w.get("rows", [])]
-        rep = f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n" + "\n".join(pretty)
-    else:
-        rep = clean_reply_text(res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。")
+    all_projs = load_cloud_projects()
+    hist = all_projs.get(pid, {}).get("msgs", [])[-12:]
+    hist_txt = "\n".join([f"{'User' if m['role']=='u' else 'Assistant'}: {m['text']}" for m in hist])
 
+    ctx = build_sheets_context(sh) if pid == "advisor" else ""
+    sys_msg = (
+        f"你現在是用戶的專屬 AI 顧問（專案：{pname}）。"
+        + (f"你的專業角色設定：{persona}。" if persona else "你精通香港本地生活、營養飲食、個人理財與各類消費分析。")
+        + "請用自然、精準、簡潔的繁體中文（香港廣東話口吻或書面語視乎用戶提問）回答。"
+        + "遇到產品型號、規格、最新資訊或專業知識時，請善用 Google 搜尋核實真確資料，切勿憑空捏造型號或數據。"
+    )
+    if ctx:
+        sys_msg += f"\n\n【用戶最新 Google Sheets 數據（僅供唯讀參考）】\n{ctx}"
+    if hist_txt:
+        sys_msg += f"\n\n【近期對話紀錄】\n{hist_txt}"
+
+    parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"]
+    for img_b64 in imgs:
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
+
+    rep = call_gemini_smart(parts, use_search=True, json_mode=False).strip()
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
-# === [PART 4B/5] END ===
+# === [PART 3/6] END ===
 
-# === [PART 5A/5] START ===
+# === [PART 4/6] START ===
+PENDING_RECORDS = {}
+
+def get_inventory_balances(sh):
+    ws = get_ws_ci(sh, "Inventory")
+    if not ws:
+        return {}
+    rows = ws.get_all_values()
+    balances = {}
+    for r in rows[1:]:
+        if len(r) < 3:
+            continue
+        item = str(r[1]).strip()
+        if not item:
+            continue
+        qty = safe_float(r[2])
+        balances[item] = round(balances.get(item, 0.0) + qty, 2)
+    return balances
+
+def handle_inventory_query(sh):
+    balances = get_inventory_balances(sh)
+    if not balances:
+        return "📦 目前 Inventory 尚無任何出入庫紀錄。"
+    lines = ["📦 目前最新存貨餘數："]
+    for item, rem in balances.items():
+        rem_s = f"{rem:g}"
+        lines.append(f"• {item}：{rem_s}")
+    return "\n".join(lines)
+
+def commit_pending_to_sheets(sh, data, hk_now):
+    date_str = hk_now.strftime("%Y-%m-%d")
+    time_str = hk_now.strftime("%H:%M")
+    saved_notes = []
+
+    intakes = data.get("intake") or []
+    if intakes:
+        ws = get_ws_ci(sh, "intake") or sh.add_worksheet(title="intake", rows=1000, cols=8)
+        for it in intakes:
+            ws.append_row([
+                date_str,
+                time_str,
+                it.get("item", ""),
+                safe_float(it.get("protein", 0)),
+                safe_float(it.get("iron", 0)),
+                safe_float(it.get("water", 0)),
+                safe_float(it.get("kcal", 0)),
+                it.get("note", "")
+            ], value_input_option="USER_ENTERED")
+        saved_notes.append(f"飲食/飲水 {len(intakes)} 筆")
+
+    expenses = data.get("accounting") or []
+    if expenses:
+        ws = get_ws_ci(sh, "accounting") or sh.add_worksheet(title="accounting", rows=1000, cols=6)
+        for ex in expenses:
+            ws.append_row([
+                date_str,
+                ex.get("category", "日常消費"),
+                ex.get("item", ""),
+                safe_float(ex.get("amount", 0)),
+                ex.get("note", "")
+            ], value_input_option="USER_ENTERED")
+        saved_notes.append(f"消費 {len(expenses)} 筆")
+
+    weights = data.get("weight") or []
+    if weights:
+        ws = get_ws_ci(sh, "weight") or sh.add_worksheet(title="weight", rows=1000, cols=4)
+        for w in weights:
+            ws.append_row([
+                date_str,
+                safe_float(w.get("kg", 0)),
+                w.get("note", "")
+            ], value_input_option="USER_ENTERED")
+        saved_notes.append(f"體重 {len(weights)} 筆")
+
+    inv_moves = data.get("inventory") or []
+    if inv_moves:
+        ws = get_ws_ci(sh, "Inventory")
+        if not ws:
+            ws = sh.add_worksheet(title="Inventory", rows=1000, cols=4)
+            ws.append_row(["日期", "項目", "出入庫數量", "剩餘"], value_input_option="USER_ENTERED")
+        elif not ws.get_all_values():
+            ws.append_row(["日期", "項目", "出入庫數量", "剩餘"], value_input_option="USER_ENTERED")
+
+        cur_bal = get_inventory_balances(sh)
+        for mv in inv_moves:
+            item_name = str(mv.get("item", "")).strip()
+            delta = safe_float(mv.get("delta", 0))
+            if not item_name or delta == 0:
+                continue
+            new_rem = round(cur_bal.get(item_name, 0.0) + delta, 2)
+            cur_bal[item_name] = new_rem
+            ws.append_row([
+                date_str,
+                item_name,
+                delta,
+                new_rem
+            ], value_input_option="USER_ENTERED")
+        saved_notes.append(f"出入庫 {len(inv_moves)} 筆")
+
+    return "、".join(saved_notes) if saved_notes else "0 筆有效資料"
+
+def process_message(user_id, text, imgs, proj):
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
+    clean_txt = (text or "").strip()
+    proj = proj or {"id": "record", "name": "📝 Record", "mode": "record", "persona": ""}
+    mode = proj.get("mode", "record")
+    pid = proj.get("id", "record")
+
+    if pid == "ocr" or mode == "ocr":
+        return handle_ocr_mode(clean_txt, imgs or [], ts_str)
+
+    sh = get_sheet()
+
+    if mode != "record":
+        return handle_consultant_mode(sh, clean_txt, imgs or [], proj, ts_str)
+
+    save_chat_turn("record", "📝 Record", "", "u", clean_txt or "📷 [圖片紀錄]", ts_str)
+
+    if clean_txt.lower() in ("ok", "confirm", "確認", "好", "係", "入表"):
+        pending = PENDING_RECORDS.pop(user_id, None)
+        if not pending:
+            rep = "⚠️ 目前沒有待確認的預覽紀錄。"
+        else:
+            summary = commit_pending_to_sheets(sh, pending, hk_now)
+            rep = f"✅ 已成功寫入 Google Sheets（{summary}）！"
+        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+        return rep
+
+    if clean_txt in ("取消", "cancel", "Cancel", "唔要", "算"):
+        PENDING_RECORDS.pop(user_id, None)
+        rep = "🗑️ 已取消剛才的預覽紀錄。"
+        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+        return rep
+
+    if "蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in clean_txt.lower()):
+        rep = handle_daily_analysis(sh)
+        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+        return rep
+
+    if "存貨" in clean_txt or "inventory" in clean_txt.lower():
+        rep = handle_inventory_query(sh)
+        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+        return rep
+
+    prompt = (
+        "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
+        "{\n"
+        '  "intake": [{"item": "食物/飲品名", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字, "note": ""}],\n'
+        '  "accounting": [{"category": "餐飲/交通/購物/日用品/其他", "item": "消費項目", "amount": 港幣金額數字, "note": ""}],\n'
+        '  "weight": [{"kg": 體重公斤數字, "note": ""}],\n'
+        '  "inventory": [{"item": "物品名稱", "delta": 變動數量數字}]\n'
+        "}\n"
+        "【嚴格規則】\n"
+        "1. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
+        "2. 喝水（如「飲水 500ml」）只記在 intake 的 water 欄位，其餘欄位為 0。\n"
+        "3. 若無該類別紀錄，回傳空陣列 []。"
+    )
+
+    parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
+    for img_b64 in (imgs or []):
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
+
+    raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
+    if raw_json.startswith("```"):
+        raw_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_json, flags=re.S).strip()
+
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        rep = "⚠️ 無法解析紀錄內容，請嘗試用更簡潔的文字再輸入一次。"
+        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+        return rep
+
+    has_any = any(parsed.get(k) for k in ("intake", "accounting", "weight", "inventory"))
+    if not has_any:
+        rep = "🤔 未偵測到可入表的飲食、消費、體重或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
+        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+        return rep
+
+    PENDING_RECORDS[user_id] = parsed
+    preview = ["📋 預覽確認（按「✅ Confirm」正式入表）："]
+    for it in parsed.get("intake") or []:
+        preview.append(f"• 🍽️ 飲食：{it.get('item')}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
+    for ex in parsed.get("accounting") or []:
+        preview.append(f"• 💸 消費：[{ex.get('category')}] {ex.get('item')} — ${safe_float(ex.get('amount')):g}")
+    for w in parsed.get("weight") or []:
+        preview.append(f"• ⚖️ 體重：{safe_float(w.get('kg')):g} kg")
+    if parsed.get("inventory"):
+        cur_bal = get_inventory_balances(sh)
+        for mv in parsed.get("inventory"):
+            iname = str(mv.get("item", "")).strip()
+            d = safe_float(mv.get("delta", 0))
+            if iname and d != 0:
+                after = round(cur_bal.get(iname, 0.0) + d, 2)
+                sign = "+" if d > 0 else ""
+                preview.append(f"• 📦 出入庫：{iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
+
+    rep = "\n".join(preview)
+    save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
+    return rep
+# === [PART 4/6] END ===
+
+# === [PART 5/8] START ===
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -509,40 +606,103 @@ html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
 .tab.add{background:#059669;color:#fff;border:none;font-weight:700}
 #chat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
-.msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px}
+.msg{max-width:86%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px 4px;overflow-x:auto;background:#1e293b;border-top:1px solid #334155}.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
+.bar{flex-shrink:0;display:flex;gap:6px;padding:8px 12px 4px;overflow-x:auto;background:#1e293b;border-top:1px solid #334155}
+.chip{background:#334155;color:#fff;border:none;padding:6px 12px;border-radius:16px;font-size:13px;white-space:nowrap;cursor:pointer}
 .chip.danger{background:#991b1b;color:#fff}
-.inp{flex-shrink:0;display:flex;gap:8px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 16px;border-radius:20px;font-weight:600;cursor:pointer}
+.chip.ok{background:#047857;color:#fff}
+.inp{flex-shrink:0;display:flex;gap:6px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+.ico-btn{font-size:21px;cursor:pointer;padding:4px 6px;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:12px}
+.badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
+input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
+button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 15px;border-radius:20px;font-weight:600;cursor:pointer}
+.modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
+.modal{width:100%;max-width:440px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
+.modal-bd{padding:12px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.p-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.p-info{flex:1;min-width:0;cursor:pointer}
+.p-title{font-weight:600;font-size:14px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-sub{font-size:12px;color:#94a3b8;margin-top:2px}
+.p-acts{display:flex;gap:6px;flex-shrink:0}
+.p-btn{background:#334155;color:#fff;border:none;border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer}
+.p-btn.del{background:#991b1b}
+.new-btn{background:#059669;color:#fff;border:none;border-radius:12px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;text-align:center}
 </style></head><body>
 <div class="tabs" id="tabs"></div>
-<div id="chat"><div class="msg b">⏳ 正在連線並同步 Google Sheets 數據...</div></div>
+<div id="chat"><div class="msg b">⏳ 正在連線並同步雲端數據...</div></div>
 <div class="bar" id="chips"></div>
-<div class="inp"><label style="font-size:22px;cursor:pointer;padding:2px 4px;flex-shrink:0">📷<input type="file" id="imgs" accept="image/*" multiple hidden></label>
-<input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
-<button class="send" onclick="sendMsg()">發送</button></div>
+<div class="inp">
+  <label class="ico-btn" title="直接影相">📸<input type="file" id="cam" accept="image/*" capture="environment" hidden onchange="handleCam(this)"></label>
+  <label class="ico-btn" title="從相冊選擇">🖼️<span class="badge" id="imgBadge">0</span><input type="file" id="imgs" accept="image/*" multiple hidden onchange="updateImgBadge()"></label>
+  <input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
+  <button class="send" id="sendBtn" onclick="sendMsg()">發送</button>
+</div>
+<div class="modal-bg" id="projModal" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="modal-hd"><span>📂 所有專案管理</span><button class="p-btn" onclick="closeModal()">✕</button></div>
+    <div class="modal-bd" id="projList"></div>
+  </div>
+</div>
 """
-# === [PART 5A/5] END ===
+# === [PART 5/8] END ===
 
-
-# === [PART 5B/5] START ===
+# === [PART 6/8] START ===
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
-let projects = {}, curId = "record";
+let projects = {}, curId = "record", isSending = false;
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
 function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
 
-async function loadAll(){
+function updateImgBadge(){
+  let n = document.getElementById("imgs").files.length;
+  let b = document.getElementById("imgBadge");
+  b.innerText = n;
+  b.style.display = n > 0 ? "inline-block" : "none";
+}
+
+function compressImage(file, maxDim = 1280, quality = 0.82){
+  return new Promise((resolve) => {
+    let reader = new FileReader();
+    reader.onload = (e) => {
+      let img = new Image();
+      img.onload = () => {
+        let w = img.width, h = img.height;
+        if(w > maxDim || h > maxDim){
+          if(w > h){ h = Math.round(h * maxDim / w); w = maxDim; }
+          else { w = Math.round(w * maxDim / h); h = maxDim; }
+        }
+        let canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        let ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => resolve(e.target.result);
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleCam(inp){
+  if(!inp.files || !inp.files.length) return;
+  let b64 = await compressImage(inp.files);
+  inp.value = "";
+  await sendPayload(document.getElementById("txt").value.trim(), [b64]);
+}
+
+async function loadAll(keepCur = false){
   try {
     let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin || ""));
     if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
     if(!r.ok) throw new Error("HTTP " + r.status);
     let d = await r.json();
     projects = d.projects || {};
-    curId = "record";
+    if(!keepCur || !getProj(curId)) curId = "record";
     renderTabs(); renderChat();
   } catch(e) {
     document.getElementById("chat").innerHTML = "";
@@ -553,11 +713,12 @@ async function loadAll(){
 function renderTabs(){
   let box = document.getElementById("tabs"); box.innerHTML = "";
   let ordered = [];
-  let pRec = getProj("record"), pAdv = getProj("advisor");
-  if(pRec) ordered.push(pRec);
-  if(pAdv) ordered.push(pAdv);
+  ["record", "advisor", "ocr"].forEach(fid => {
+    let fp = getProj(fid);
+    if(fp) ordered.push(fp);
+  });
   Object.values(projects).forEach(p => {
-    if(p.id !== "record" && p.id !== "advisor" && !closedTabs.includes(p.id)){
+    if(!["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id)){
       ordered.push(p);
     }
   });
@@ -570,15 +731,15 @@ function renderTabs(){
   });
   let add = document.createElement("button");
   add.className = "tab add"; add.innerText = "➕ Project";
-  add.onclick = openOrCreateProject;
+  add.onclick = openProjectManager;
   box.appendChild(add);
 }
 
-function makeChip(label, cmd, isDanger){
+function makeChip(label, onclickFn, extraClass){
   let btn = document.createElement("button");
-  btn.className = isDanger ? "chip danger" : "chip";
+  btn.className = "chip" + (extraClass ? " " + extraClass : "");
   btn.innerText = label;
-  btn.onclick = cmd ? () => quick(cmd) : closeCurrentProject;
+  btn.onclick = onclickFn;
   return btn;
 }
 
@@ -586,125 +747,218 @@ function renderChat(){
   let p = getProj(curId) || getProj("record"), c = document.getElementById("chat"), bar = document.getElementById("chips");
   if(!p) return;
   c.innerHTML = ""; bar.innerHTML = "";
-  let welcome = p.mode === "record"
-    ? "👋 Record 模式：直接輸入飲食、消費、體重或上傳相片（支持預覽確認入表）。"
-    : "💬 Consultant 模式（唯讀 Sheets）：" + p.name + (p.persona ? "（" + p.persona + "）" : "") + "，隨時開始傾計！";
+  let welcome = "";
+  if(p.id === "record") welcome = "👋 Record 模式：輸入飲食、消費、體重或「入庫 / 出庫」，支援預覽確認入表。";
+  else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式：按 📸 即影或 🖼️ 選圖，自動高清提取純文字並可一鍵複製。";
+  else if(p.id === "advisor") welcome = "💬 Consultant 主顧問（已啟用 Google 聯網搜尋 + 唯讀 Sheets 數據）：隨時發問！";
+  else welcome = "💬 專案「" + p.name + "」" + (p.persona ? "（" + p.persona + "）" : "") + "（已啟用 Google 聯網搜尋）：隨時開始對話！";
+
   addMsg(welcome, "b");
   (p.msgs || []).forEach(m => addMsg(m.text, m.role));
 
-  if(p.mode === "record"){
-    bar.appendChild(makeChip("✅ Confirm", "ok", false));
-    bar.appendChild(makeChip("🗑️ Cancel", "取消", false));
-    bar.appendChild(makeChip("📊 Daily Analysis", "分析我今日攝取嘅蛋白質、鐵質同卡路里(Kcal)進度及缺口", false));
-    bar.appendChild(makeChip("📦 Inventory", "仲有幾多存貨？", false));
+  if(p.id === "record"){
+    bar.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
+    bar.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
+    bar.appendChild(makeChip("📊 Daily Analysis", () => quick("蛋白質進度分析"), ""));
+    bar.appendChild(makeChip("📦 Inventory", () => quick("仲有幾多存貨？"), ""));
+  } else if(p.id === "ocr"){
+    bar.appendChild(makeChip("📋 複製最新結果", copyLastBotMsg, "ok"));
+    bar.appendChild(makeChip("🧹 清空畫面", () => { p.msgs = []; renderChat(); }, ""));
+  } else if(p.id === "advisor"){
+    bar.appendChild(makeChip("🥗 晚餐建議", () => quick("按我今日數據，晚餐食咩好？"), ""));
+    bar.appendChild(makeChip("💰 理財分析", () => quick("幫我分析下今個月洗費狀況"), ""));
+    bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   } else {
-    if(curId !== "advisor") bar.appendChild(makeChip("📁 Close Project", null, true));
-    bar.appendChild(makeChip("🥗 晚餐建議", "按我今日數據，晚餐食咩好？", false));
-    bar.appendChild(makeChip("💰 理財分析", "幫我分析下今個月洗費狀況", false));
-    bar.appendChild(makeChip("📝 總結重點", "總結我哋剛才傾嘅重點", false));
+    bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, "danger"));
+    bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
+  }
+}
+
+function copyLastBotMsg(){
+  let p = getProj(curId);
+  if(!p || !p.msgs) return;
+  let bots = p.msgs.filter(m => m.role === "b");
+  if(!bots.length){ alert("目前沒有可複製的結果"); return; }
+  let lastTxt = bots[bots.length - 1].text;
+  navigator.clipboard.writeText(lastTxt).then(() => alert("✅ 已複製最新文字結果！")).catch(() => prompt("請手動複製：", lastTxt));
+}
+"""
+# === [PART 6/8] END ===
+
+# === [PART 7/8] START ===
+HTML_JS_2 = """
+function addMsg(t, cls){
+  let c = document.getElementById("chat"), d = document.createElement("div");
+  d.className = "msg " + cls; d.innerText = t; c.appendChild(d); c.scrollTop = c.scrollHeight;
+  return d;
+}
+
+async function quick(cmd){ await sendPayload(cmd, []); }
+
+async function sendMsg(){
+  let inp = document.getElementById("txt"), fileInp = document.getElementById("imgs");
+  let t = inp.value.trim(), files = Array.from(fileInp.files || []);
+  if(!t && !files.length) return;
+  let b64s = [];
+  for(let f of files) b64s.push(await compressImage(f));
+  fileInp.value = ""; updateImgBadge();
+  await sendPayload(t, b64s);
+}
+
+async function sendPayload(t, b64s){
+  if(isSending) return;
+  let p = getProj(curId);
+  if(!p) return;
+  if(!t && !b64s.length) return;
+
+  isSending = true;
+  document.getElementById("sendBtn").disabled = true;
+  document.getElementById("txt").value = "";
+
+  let uShow = t || ("📷 [已傳送 " + b64s.length + " 張圖片]");
+  addMsg(uShow, "u");
+  p.msgs = p.msgs || [];
+  p.msgs.push({role: "u", text: uShow});
+  let waitBubble = addMsg("⏳ 處理中...", "b");
+
+  try {
+    let r = await fetch("/api/chat", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, text: t, imgs: b64s, proj: {id: p.id, name: p.name, mode: p.mode, persona: p.persona}})
+    });
+    let d = await r.json();
+    let rep = d.reply || "⚠️ 無回應";
+    waitBubble.innerText = rep;
+    p.msgs.push({role: "b", text: rep});
+  } catch(e) {
+    waitBubble.innerText = "⚠️ 網絡錯誤：" + e.message;
+  } finally {
+    isSending = false;
+    document.getElementById("sendBtn").disabled = false;
+    let c = document.getElementById("chat");
+    c.scrollTop = c.scrollHeight;
   }
 }
 
 function closeCurrentProject(){
   let p = getProj(curId);
-  if(!p || !confirm("要關閉並收起「" + p.name + "」嗎？（所有對話仍保留，隨時可按「➕ Project」重開）")) return;
+  if(!p || !confirm("要收起「" + p.name + "」分頁嗎？（所有雲端對話仍保留，隨時可在「➕ Project」重開）")) return;
   if(!closedTabs.includes(curId)) closedTabs.push(curId);
   localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
   curId = "record";
   renderTabs(); renderChat();
 }
-"""
-# === [PART 5B/5] END ===
 
+function closeModal(){ document.getElementById("projModal").style.display = "none"; }
 
+function openProjectManager(){
+  let list = document.getElementById("projList");
+  list.innerHTML = "";
+  let newBtn = document.createElement("button");
+  newBtn.className = "new-btn";
+  newBtn.innerText = "✨ 建立全新 Project";
+  newBtn.onclick = createNewProject;
+  list.appendChild(newBtn);
 
-# === [PART 5C/5] START ===
-HTML_JS_2 = """async function openOrCreateProject(){
-  let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
-  if(archived.length > 0){
-    let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\\n\\n0. ✨ 建立全新 Project\\n";
-    archived.forEach((p, idx) => { menu += (idx + 1) + ". 📂 " + p.name + "（" + (p.msgs || []).length + " 則紀錄）\\n"; });
-    let choice = prompt(menu, "0");
-    if(choice === null) return;
-    let num = parseInt(choice.trim(), 10);
-    if(num >= 1 && archived.length >= num){
-      let target = archived.at(num - 1);
-      closedTabs = closedTabs.filter(id => id !== target.id);
-      localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
-      curId = target.id;
-      localStorage.setItem("butler_cur_tab", curId);
-      renderTabs(); renderChat();
-      return;
-    }
+  let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id));
+  if(!customProjs.length){
+    let empty = document.createElement("div");
+    empty.style.cssText = "color:#94a3b8;font-size:13px;text-align:center;padding:16px 0";
+    empty.innerText = "尚無自訂 Project，按上方按鈕即可建立！";
+    list.appendChild(empty);
+  } else {
+    customProjs.forEach(p => {
+      let isClosed = closedTabs.includes(p.id);
+      let row = document.createElement("div");
+      row.className = "p-item";
+
+      let info = document.createElement("div");
+      info.className = "p-info";
+      info.innerHTML = `<div class="p-title">${isClosed ? "📁" : "🟢"} ${p.name}</div><div class="p-sub">${isClosed ? "已收起" : "開啟中"}・${(p.msgs || []).length} 則紀錄${p.persona ? "・" + p.persona : ""}</div>`;
+      info.onclick = () => {
+        closedTabs = closedTabs.filter(x => x !== p.id);
+        localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+        curId = p.id;
+        closeModal(); renderTabs(); renderChat();
+      };
+
+      let acts = document.createElement("div");
+      acts.className = "p-acts";
+
+      let renBtn = document.createElement("button");
+      renBtn.className = "p-btn";
+      renBtn.innerText = "✏️";
+      renBtn.title = "改名";
+      renBtn.onclick = () => renameProject(p);
+
+      let delBtn = document.createElement("button");
+      delBtn.className = "p-btn del";
+      delBtn.innerText = "🗑️";
+      delBtn.title = "徹底刪除";
+      delBtn.onclick = () => deleteProject(p);
+
+      acts.appendChild(renBtn);
+      acts.appendChild(delBtn);
+      row.appendChild(info);
+      row.appendChild(acts);
+      list.appendChild(row);
+    });
   }
-  let name = prompt("請輸入新 Project 名稱（例如：🇯🇵 日本旅行規劃）：");
-  if(!name || !name.trim()) return;
-  let persona = prompt("（可選）設定這個 Project 的目標或角色指令（例如：幫我規劃行程同預算）：") || "";
-  let pid = "proj_" + Date.now();
-  let newP = {id: pid, name: name.trim(), mode: "chat", persona: persona.trim(), msgs: []};
-  Reflect.set(projects, pid, newP);
-  curId = pid; localStorage.setItem("butler_cur_tab", curId);
-  renderTabs(); renderChat();
-  await fetch("/api/new_proj", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,proj:newP})});
+  document.getElementById("projModal").style.display = "flex";
 }
 
-function appendFormattedText(el, raw){
-  let normalized = String(raw || "").split("\\\\n").join("\\n");
-  let lines = normalized.split("\\n");
-  lines.forEach((line, idx) => {
-    if(idx > 0) el.appendChild(document.createElement("br"));
-    let cleanLine = line.replace(/^[-*]\\s+/, "• ");
-    let parts = cleanLine.split("**");
-    parts.forEach((part, pIdx) => {
-      if(pIdx % 2 === 1){
-        let st = document.createElement("strong");
-        st.style.color = "#93c5fd";
-        st.textContent = part;
-        el.appendChild(st);
-      } else {
-        el.appendChild(document.createTextNode(part));
-      }
-    });
+async function createNewProject(){
+  let name = prompt("請輸入新 Project 名稱（例如：爆旋陀螺）：");
+  if(!name || !name.trim()) return;
+  let persona = prompt("設定 AI 專屬角色或背景（可留空，例如：專業爆旋陀螺玩家）：") || "";
+  let pid = "proj_" + Date.now();
+  let newP = {id: pid, name: name.trim(), mode: "consultant", persona: persona.trim(), msgs: []};
+  projects[pid] = newP;
+  curId = pid;
+  closeModal(); renderTabs(); renderChat();
+  await fetch("/api/new_proj", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({pin: pin, proj: newP})
   });
 }
 
-function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;appendFormattedText(d, t);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
-function quick(t){document.getElementById("txt").value=t;sendMsg();}
-
-async function sendMsg(){
-  let inp=document.getElementById("txt"), fileList=Array.from(document.getElementById("imgs").files).slice(0,3), val=inp.value.trim();
-  if(!val && fileList.length === 0) return;
-  let disp = val || "[傳送 " + fileList.length + " 張相片]";
-  addMsg(disp, "u"); inp.value="";
-  let p = getProj(curId);
-  if(p && p.msgs) p.msgs.push({role:"u", text:disp});
-  let imgs=[];
-  for(const f of fileList){
-    let b64 = await new Promise(res=>{let fr=new FileReader();fr.onload=()=>res(fr.result.split(",").pop());fr.readAsDataURL(f);});
-    imgs.push({mime: f.type || "image/jpeg", data: b64});
-  }
-  document.getElementById("imgs").value="";
-  let waitMsg = addMsg("⏳ 處理中...", "b");
-  try {
-    let r = await fetch("/api/chat", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,text:val,imgs:imgs,proj:p})});
-    let d = await r.json();
-    waitMsg.remove();
-    let rep = d.reply || d.error || "無回應";
-    addMsg(rep, "b");
-    if(p && p.msgs) p.msgs.push({role:"b", text:rep});
-  } catch(e) {
-    waitMsg.textContent = "⚠️ 連線錯誤：" + e.message;
-  }
+async function renameProject(p){
+  let newName = prompt("請輸入新的 Project 名稱：", p.name);
+  if(!newName || !newName.trim() || newName.trim() === p.name) return;
+  p.name = newName.trim();
+  renderTabs();
+  if(curId === p.id) renderChat();
+  openProjectManager();
+  await fetch("/api/rename_proj", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({pin: pin, id: p.id, name: p.name})
+  });
 }
 
-loadAll();
+async function deleteProject(p){
+  if(!confirm("⚠️ 確定要徹底刪除「" + p.name + "」嗎？\\n此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
+  delete projects[p.id];
+  closedTabs = closedTabs.filter(x => x !== p.id);
+  localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+  if(curId === p.id) curId = "record";
+  renderTabs(); renderChat(); openProjectManager();
+  await fetch("/api/delete_proj", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({pin: pin, id: p.id})
+  });
+}
+
+loadAll(false);
 </script></body></html>"""
 
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
-# === [PART 5C/5] END ===
+# === [PART 7/8] END ===
 
-
-# === [PART 5D/5] START ===
+# === [PART 8/8] START ===
 def build_genie_png():
     import zlib, struct, math
     w, h = 192, 192
@@ -800,6 +1054,22 @@ def api_new_proj():
     save_chat_turn(proj.get("id", ""), proj.get("name", ""), proj.get("persona", ""), "b", "已建立專案", ts_str)
     return jsonify({"ok": True})
 
+@app.route("/api/rename_proj", methods=["POST"])
+def api_rename_proj():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
+    rename_cloud_project(data.get("id", ""), data.get("name", ""))
+    return jsonify({"ok": True})
+
+@app.route("/api/delete_proj", methods=["POST"])
+def api_delete_proj():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
+    delete_cloud_project(data.get("id", ""))
+    return jsonify({"ok": True})
+
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
     data = request.get_json(silent=True) or {}
@@ -814,5 +1084,4 @@ def api_chat():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
-# === [PART 5D/5] END ===
-
+# === [PART 8/8] END ===
