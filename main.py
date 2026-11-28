@@ -659,9 +659,53 @@ loadAll();
 
 HTML_APP = HTML_HEAD + HTML_SCRIPT
 
+def build_butler_png():
+    import zlib, struct
+    w, h = 192, 192
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            is_fg = False
+            if 118 <= y <= 134 and 46 <= x <= 146:
+                is_fg = True
+            elif 64 <= y < 118:
+                rel_y = y - 64
+                if 46 <= x <= 46 + int(rel_y * 0.45):
+                    is_fg = True
+                elif 146 - int(rel_y * 0.45) <= x <= 146:
+                    is_fg = True
+                elif abs(x - 96) <= int(rel_y * 0.42):
+                    is_fg = True
+            if is_fg:
+                raw.extend((253, 230, 138, 255))
+            else:
+                raw.extend((120, 53, 15, 255))
+    def chunk(tag, data):
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+    ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+
 def check_pin(req_pin):
     expected = os.environ.get("APP_PIN", "").strip()
     return (not expected) or (str(req_pin or "").strip() == expected)
+
+@app.route("/icon.png")
+def butler_icon():
+    from flask import Response
+    return Response(build_butler_png(), mimetype="image/png")
+
+@app.route("/manifest.json")
+def butler_manifest():
+    return jsonify({
+        "name": "管家",
+        "short_name": "管家",
+        "start_url": "/app",
+        "display": "standalone",
+        "background_color": "#0f172a",
+        "theme_color": "#78350f",
+        "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
+    })
 
 @app.route("/")
 @app.route("/app")
@@ -701,6 +745,7 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 5B/5] END ===
+
 
 
 
