@@ -265,10 +265,8 @@ def check_date_spend_query(text, history, cur_date):
 # === [PART 3/5] END ===
 
 
-
-
 # === [PART 4A/5] START ===
-RECORD_PROMPT = """你係管家。嚴格輸出純 JSON（不加任何多餘解釋文字）：
+RECORD_PROMPT = """你係私人生活助手 Genie。嚴格輸出純 JSON（不加任何多餘解釋文字）：
 {"intent": "record 或 query", "missing": ["漏填必填欄名"], "writes": [{"sheet": "分頁名", "rows": [["欄1", "欄2"]]}], "preview": "極簡預覽摘要", "reply": ""}
 規則：
 1. intake(7欄): 日期(YYYY-MM-DD)|時間(HH:MM)|進食物|份量|蛋白質(如25g)|鐵質(如2.5mg)|熱量(如450kcal)。只要有食物名必須自動估算份量與營養並出預覽，絕不列入 missing。
@@ -282,7 +280,7 @@ RECORD_PROMPT = """你係管家。嚴格輸出純 JSON（不加任何多餘解�
 6. 若用戶在修改剛才預覽內容，結合上文待確認預覽輸出更新後的完整 writes 與 preview，missing 設為 []。
 7. 若 intent 為 query（詢問建議/閒聊/每日營養分析），writes 與 missing 設為 []，reply 用自然地道廣東話精簡回答（如查詢今日分析，必須同時列出蛋白質、鐵質及卡路里 Kcal 攝取與目標對比）。"""
 
-CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人 Consultant 兼管家（唯讀模式：你只會讀取用戶 Google Sheets 數據作參考，絕對不會寫入或修改任何表格）。
+CHAT_ONLY_PROMPT = """你係用戶最貼心、醒目又好傾嘅私人 Consultant 兼助手 Genie（唯讀模式：你只會讀取用戶 Google Sheets 數據作參考，絕對不會寫入或修改任何表格）。
 嚴格輸出純 JSON：{"reply": "你的回覆"}
 要求：
 1. 若系統有提供「專屬 Project 人設/目標」，優先按該角色與目標協助用戶；否則以貼心、自然、地道、有人情味嘅香港廣東話陪用戶傾計、分析或給建議。
@@ -358,9 +356,14 @@ def get_live_gemini_models(m_host, m_key):
 # === [PART 4A/5] END ===
 
 
-
-
 # === [PART 4B/5] START ===
+def clean_reply_text(txt):
+    if not txt:
+        return ""
+    s = str(txt).replace("\\r\\n", "\n").replace("\\n", "\n")
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
 def call_ai(prompt_text, img_b64_list=None, sys_prompt=RECORD_PROMPT):
     import time
     errs = []
@@ -422,8 +425,8 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     cur_date, cur_time = hk_now.strftime("%Y-%m-%d"), hk_now.strftime("%H:%M")
     ts_str = f"{cur_date} {cur_time}"
-    proj = proj or {"id": "record", "name": "📝 記帳入表", "mode": "record", "persona": ""}
-    pid, pname, mode, persona = proj.get("id", "record"), proj.get("name", "📝 記帳入表"), proj.get("mode", "chat"), proj.get("persona", "")
+    proj = proj or {"id": "record", "name": "📝 Record", "mode": "record", "persona": ""}
+    pid, pname, mode, persona = proj.get("id", "record"), proj.get("name", "📝 Record"), proj.get("mode", "chat"), proj.get("persona", "")
     clean_cmd = text.strip().lower()
 
     history = read_all_sheets()
@@ -437,9 +440,9 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     save_chat_turn(pid, pname, persona, "u", user_disp, ts_str)
 
     if mode == "chat":
-        prompt = f"香港時間：{ts_str}\n專屬 Project 名稱：{pname}\n專屬 Project 人設/目標：{persona}\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n用戶說：{text}"
+        prompt = f"香港時間：{ts_str}\n專屬 Project 名稱：{pname}\n專屬 Project 人設/目標：{persona}\n排版要求：回覆必須使用清晰分段、短句與項目符號（•），每段之間空一行，直接先答核心結論，禁止長篇大論擠成一團。\n全表背景統計：{json.dumps(stats, ensure_ascii=False)}\n最近3日明細：{json.dumps(recent_3d, ensure_ascii=False)}\n最近對話上下文：\n{recent_chat}\n用戶說：{text}"
         res = call_ai(prompt, img_b64_list, sys_prompt=CHAT_ONLY_PROMPT)
-        rep = res.get("reply") or "收到！"
+        rep = clean_reply_text(res.get("reply") or "收到！")
         save_chat_turn(pid, pname, persona, "b", rep, ts_str)
         return rep
 
@@ -471,7 +474,7 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
     res = call_ai(prompt, img_b64_list, sys_prompt=RECORD_PROMPT)
 
     if res.get("intent") == "query":
-        rep = res.get("reply") or "收到。"
+        rep = clean_reply_text(res.get("reply") or "收到。")
     elif res.get("missing"):
         rep = f"⚠️ 請先補充以下資料再入表：**{ '、'.join(res.get('missing')) }**"
     elif res.get("writes"):
@@ -479,16 +482,26 @@ def process_message(user_id, text, img_b64_list=None, proj=None):
         pretty = [f"• [{w.get('sheet','')}] " + " | ".join(str(x) for x in r) for w in res.get("writes") for r in w.get("rows", [])]
         rep = f"📋 **預覽確認（回覆 `ok` 入表 / `取消`）：**\n" + "\n".join(pretty)
     else:
-        rep = res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。"
+        rep = clean_reply_text(res.get("reply") or "⚠️ 無法識別內容，請補充銀碼或項目細節。")
 
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4B/5] END ===
 
 
+
+
+
 # === [PART 5A/5] START ===
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>管家</title><style>
+<meta name="theme-color" content="#f472b6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Genie">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
+<title>Genie</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
 .tabs{flex-shrink:0;display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#0b1120;border-bottom:1px solid #1e293b;align-items:center;z-index:10}
@@ -512,11 +525,8 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px
 """
 # === [PART 5A/5] END ===
 
-
-
-
 # === [PART 5B/5] START ===
-HTML_SCRIPT = """<script>
+HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
 let projects = {}, curId = localStorage.getItem("butler_cur_tab") || "record";
@@ -595,8 +605,11 @@ function closeCurrentProject(){
   localStorage.setItem("butler_cur_tab", curId);
   renderTabs(); renderChat();
 }
+"""
+# === [PART 5B/5] END ===
 
-async function openOrCreateProject(){
+# === [PART 5C/5] START ===
+HTML_JS_2 = """async function openOrCreateProject(){
   let archived = Object.values(projects).filter(p => closedTabs.includes(p.id));
   if(archived.length > 0){
     let menu = "請輸入數字重開舊 Project，或輸入 0 建立全新 Project：\\n\\n0. ✨ 建立全新 Project\\n";
@@ -625,7 +638,27 @@ async function openOrCreateProject(){
   await fetch("/api/new_proj", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin,proj:newP})});
 }
 
-function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;d.innerText=t;let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
+function appendFormattedText(el, raw){
+  let normalized = String(raw || "").split("\\\\n").join("\\n");
+  let lines = normalized.split("\\n");
+  lines.forEach((line, idx) => {
+    if(idx > 0) el.appendChild(document.createElement("br"));
+    let cleanLine = line.replace(/^[-*]\\s+/, "• ");
+    let parts = cleanLine.split("**");
+    parts.forEach((part, pIdx) => {
+      if(pIdx % 2 === 1){
+        let st = document.createElement("strong");
+        st.style.color = "#93c5fd";
+        st.textContent = part;
+        el.appendChild(st);
+      } else {
+        el.appendChild(document.createTextNode(part));
+      }
+    });
+  });
+}
+
+function addMsg(t, cls){let d=document.createElement("div");d.className="msg "+cls;appendFormattedText(d, t);let c=document.getElementById("chat");c.appendChild(d);c.scrollTop=c.scrollHeight;return d;}
 function quick(t){document.getElementById("txt").value=t;sendMsg();}
 
 async function sendMsg(){
@@ -650,37 +683,58 @@ async function sendMsg(){
     addMsg(rep, "b");
     if(p && p.msgs) p.msgs.push({role:"b", text:rep});
   } catch(e) {
-    waitMsg.innerText = "⚠️ 連線錯誤：" + e.message;
+    waitMsg.textContent = "⚠️ 連線錯誤：" + e.message;
   }
 }
 
 loadAll();
 </script></body></html>"""
 
-HTML_APP = HTML_HEAD + HTML_SCRIPT
+HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
+# === [PART 5C/5] END ===
 
-def build_butler_png():
-    import zlib, struct
+# === [PART 5D/5] START ===
+def build_genie_png():
+    import zlib, struct, math
     w, h = 192, 192
+    cx, cy = 112.0, 82.0
+    pts = []
+    for i in range(10):
+        ang = math.radians(-90 + i * 36)
+        r = 56.0 if i % 2 == 0 else 25.0
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    gems = [(cx + 42.0 * math.cos(math.radians(-90 + k * 72)), cy + 42.0 * math.sin(math.radians(-90 + k * 72))) for k in range(5)]
+
+    def seg_dist(px, py, x1, y1, x2, y2):
+        dx, dy = x2 - x1, y2 - y1
+        l2 = dx * dx + dy * dy
+        t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2)) if l2 > 0 else 0.0
+        return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
     raw = bytearray()
     for y in range(h):
         raw.append(0)
         for x in range(w):
-            is_fg = False
-            if 118 <= y <= 134 and 46 <= x <= 146:
-                is_fg = True
-            elif 64 <= y < 118:
-                rel_y = y - 64
-                if 46 <= x <= 46 + int(rel_y * 0.45):
-                    is_fg = True
-                elif 146 - int(rel_y * 0.45) <= x <= 146:
-                    is_fg = True
-                elif abs(x - 96) <= int(rel_y * 0.42):
-                    is_fg = True
-            if is_fg:
-                raw.extend((253, 230, 138, 255))
-            else:
-                raw.extend((120, 53, 15, 255))
+            col_rgb = (255, 251, 235)
+            min_star = min(seg_dist(x, y, pts[i], pts[i], pts[(i + 1) % 10], pts[(i + 1) % 10]) for i in range(10))
+            if min_star <= 12.5:
+                col_rgb = (244, 154, 194)
+            for gx, gy in gems:
+                if math.hypot(x - gx, y - gy) <= 5.2:
+                    col_rgb = (239, 68, 108)
+            if seg_dist(x, y, 76, 128, 34, 152) <= 13.5 or seg_dist(x, y, 68, 144, 48, 160) <= 10.5:
+                col_rgb = (244, 154, 194)
+            if seg_dist(x, y, 70, 134, 42, 148) <= 1.8 or seg_dist(x, y, 74, 143, 50, 156) <= 1.8:
+                col_rgb = (134, 239, 172)
+            for sx, sy in [(32, 148), (44, 157), (56, 163)]:
+                if math.hypot(x - sx, y - sy) <= 2.6:
+                    col_rgb = (253, 224, 71)
+            hx = (x - 82.0) / 21.0
+            hy = -(y - 122.0) / 21.0
+            if (hx * hx + hy * hy - 1.0) ** 3 - hx * hx * (hy ** 3) <= 0.0:
+                col_rgb = (253, 224, 71)
+            raw.extend((col_rgb, col_rgb, col_rgb, 255))
+
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
     ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
@@ -691,19 +745,19 @@ def check_pin(req_pin):
     return (not expected) or (str(req_pin or "").strip() == expected)
 
 @app.route("/icon.png")
-def butler_icon():
+def genie_icon():
     from flask import Response
-    return Response(build_butler_png(), mimetype="image/png")
+    return Response(build_genie_png(), mimetype="image/png")
 
 @app.route("/manifest.json")
-def butler_manifest():
+def genie_manifest():
     return jsonify({
-        "name": "管家",
-        "short_name": "管家",
+        "name": "Genie",
+        "short_name": "Genie",
         "start_url": "/app",
         "display": "standalone",
         "background_color": "#0f172a",
-        "theme_color": "#78350f",
+        "theme_color": "#f472b6",
         "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]
     })
 
@@ -744,7 +798,8 @@ def api_chat():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
-# === [PART 5B/5] END ===
+# === [PART 5D/5] END ===
+
 
 
 
