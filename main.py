@@ -701,38 +701,42 @@ HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 def build_genie_png():
     import zlib, struct, math
     w, h = 192, 192
+    cx, cy = 96.0, 96.0
+    pts = []
+    for i in range(10):
+        ang = math.radians(-90 + i * 36)
+        r = 54.0 if i % 2 == 0 else 25.0
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
 
-    def four_point_dist(px, py, cx, cy, r_outer, sharpness):
-        dx = abs(px - cx) / r_outer
-        dy = abs(py - cy) / r_outer
-        return (dx ** sharpness) + (dy ** sharpness)
+    rays = []
+    for k in range(5):
+        ang = math.radians(-54 + k * 72)
+        rays.append((cx + 46.0 * math.cos(ang), cy + 46.0 * math.sin(ang), cx + 72.0 * math.cos(ang), cy + 72.0 * math.sin(ang)))
+
+    def seg_dist(px, py, x1, y1, x2, y2):
+        dx, dy = x2 - x1, y2 - y1
+        l2 = dx * dx + dy * dy
+        t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2)) if l2 > 0 else 0.0
+        return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
 
     raw = bytearray()
     for y in range(h):
         raw.append(0)
         for x in range(w):
-            t = (x + y) / float(w + h)
-            bg_r = int(255 * (1.0 - t) + 253 * t)
-            bg_g = int(251 * (1.0 - t) + 230 * t)
-            bg_b = int(240 * (1.0 - t) + 196 * t)
-
             r_acc, g_acc, b_acc = 0, 0, 0
             for sy in (0.25, 0.75):
                 for sx in (0.25, 0.75):
                     px, py = x + sx, y + sy
-                    cr, cg, cb = bg_r, bg_g, bg_b
-                    if four_point_dist(px, py, 92.0, 98.0, 56.0, 0.56) <= 1.0:
-                        st = max(0.0, min(1.0, (px - 50.0) / 84.0))
-                        cr = int(217 * (1.0 - st) + 180 * st)
-                        cg = int(119 * (1.0 - st) + 83 * st)
-                        cb = int(6 * (1.0 - st) + 9 * st)
-                    elif four_point_dist(px, py, 136.0, 56.0, 22.0, 0.58) <= 1.0:
-                        cr, cg, cb = 225, 112, 85
-                    elif four_point_dist(px, py, 142.0, 128.0, 14.0, 0.60) <= 1.0:
-                        cr, cg, cb = 245, 158, 11
-                    r_acc += cr
-                    g_acc += cg
-                    b_acc += cb
+                    min_star = min(seg_dist(px, py, pts[i], pts[i], pts[(i + 1) % 10], pts[(i + 1) % 10]) for i in range(10))
+                    min_ray = min(seg_dist(px, py, r1, r2, r3, r4) for r1, r2, r3, r4 in rays)
+                    if min_star <= 5.2 or min_ray <= 4.6:
+                        r_acc += 217
+                        g_acc += 119
+                        b_acc += 6
+                    else:
+                        r_acc += 255
+                        g_acc += 251
+                        b_acc += 235
             raw.extend((r_acc // 4, g_acc // 4, b_acc // 4, 255))
 
     def chunk(tag, data):
@@ -799,8 +803,3 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 5D/5] END ===
-
-
-
-
-
