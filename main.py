@@ -517,7 +517,7 @@ def process_message(user_id, text, imgs, proj):
 # === [PART 5/9] END ===
 
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與手機貼合雙行介面（統一上下 Bar 顏色、兩行標籤列、即影相機與相冊雙按鈕、專案總管彈窗）
+# 【功能備註】前端網頁結構與手機貼合雙行介面（上下按鈕嚴格單行不換行、兩行標籤列、即影相機與相冊雙按鈕、專案總管彈窗）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -529,23 +529,24 @@ HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="view
 <title>Genie</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
-.tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:8px 10px;display:flex;flex-direction:column;gap:6px;z-index:10}
-.tabs-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%}
-.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:6px 10px;border-radius:16px;font-size:12.5px;white-space:nowrap;cursor:pointer}
+.tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:7px 8px;display:flex;flex-direction:column;gap:6px;z-index:10}
+.tabs-row{display:flex;flex-wrap:nowrap;gap:4px;align-items:center;width:100%;overflow-x:auto}
+#projTabs{flex-wrap:wrap}
+.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:5px 7px;border-radius:14px;font-size:11.5px;white-space:nowrap;cursor:pointer;flex-shrink:0}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
 .tab.add{background:#059669;color:#fff;border:none;font-weight:700;margin-left:auto}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:86%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 4px;background:#1e293b;border-top:1px solid #334155}
-.chip{background:#334155;color:#fff;border:none;padding:6px 11px;border-radius:16px;font-size:12.5px;white-space:nowrap;cursor:pointer}
+.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:4px;padding:7px 8px 4px;background:#1e293b;border-top:1px solid #334155;overflow-x:auto}
+.chip{background:#334155;color:#fff;border:none;padding:5px 8px;border-radius:14px;font-size:11.5px;white-space:nowrap;cursor:pointer;flex-shrink:0}
 .chip.danger{background:#991b1b;color:#fff}
 .chip.ok{background:#047857;color:#fff}
-.inp{flex-shrink:0;width:100%;display:flex;gap:6px;padding:6px 10px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
-.ico-btn{font-size:20px;cursor:pointer;padding:4px 6px;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:12px}
+.inp{flex-shrink:0;width:100%;display:flex;gap:6px;padding:6px 8px calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+.ico-btn{font-size:19px;cursor:pointer;padding:4px 6px;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:12px}
 .badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
-input[type=text]{flex:1;min-width:0;padding:10px 12px;border-radius:20px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px 14px;border-radius:20px;font-weight:600;cursor:pointer}
+input[type=text]{flex:1;min-width:0;padding:9px 12px;border-radius:20px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
+button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:9px 14px;border-radius:20px;font-weight:600;cursor:pointer}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
 .modal{width:100%;max-width:440px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
 .modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
@@ -579,6 +580,7 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:10px
 </div>
 """
 # === [PART 6/9] END ===
+
 
 # === [PART 7/9] START ===
 # 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（無損壓縮加快識別、即影即發、各分頁專屬精簡快捷鍵）
