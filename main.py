@@ -194,7 +194,7 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
 
 
 # === [PART 3/9] START ===
-# 【功能備註】雲端專案與對話資料庫（安全欄位取值、不靜默吞錯、嚴格對齊Sheets6欄順序）
+# 【功能備註】雲端專案與對話資料庫（安全欄位取值、不靜默吞錯、Record與OCR過渡模式均不寫入chat_logs）
 def col_val(row, idx):
     return str(row[idx]).strip() if len(row) > idx else ""
 
@@ -206,7 +206,7 @@ def get_chat_ws(sh):
     return ws
 
 def save_chat_turn(pid, pname, persona, role, text, ts_str):
-    if not pid or pid == "record":
+    if not pid or pid in ("record", "ocr") or pname == "Image to Txt":
         return True
     sh = get_sheet()
     ws = get_chat_ws(sh)
@@ -228,13 +228,12 @@ def load_cloud_projects():
         persona = col_val(r, 2)
         role = col_val(r, 3)
         msg_txt = col_val(r, 4)
-        if not pid or pid == "record":
+        if not pid or pid in ("record", "ocr") or pname == "Image to Txt":
             continue
         if pid not in projs:
-            mode = "ocr" if pid == "ocr" else "consultant"
-            projs[pid] = {"id": pid, "name": pname, "mode": mode, "persona": persona, "msgs": []}
+            projs[pid] = {"id": pid, "name": pname, "mode": "consultant", "persona": persona, "msgs": []}
         else:
-            if pname and pid not in ("advisor", "ocr"):
+            if pname and pid != "advisor":
                 projs[pid]["name"] = pname
             if persona:
                 projs[pid]["persona"] = persona
@@ -284,7 +283,7 @@ def build_sheets_context(sh):
 
 
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度、專屬 Image to Txt 極速 OCR 通道、支援 Google 聯網搜尋的 Consultant 問答
+# 【功能備註】Daily Analysis 四行精簡進度、專屬 Image to Txt 極速過渡 OCR 通道（不寫入chat_logs）、支援聯網搜尋的 Consultant 問答
 def handle_daily_analysis(sh):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     today_str = hk_now.strftime("%Y-%m-%d")
@@ -293,12 +292,12 @@ def handle_daily_analysis(sh):
     if ws:
         rows = ws.get_all_values()
         for r in rows[1:]:
-            if not r or today_str not in str(r[0]):
+            if not r or today_str not in str(r):
                 continue
-            p_tot += safe_float(r[3]) if len(r) > 3 else 0.0
-            fe_tot += safe_float(r[4]) if len(r) > 4 else 0.0
-            w_tot += safe_float(r[5]) if len(r) > 5 else 0.0
-            kcal_tot += safe_float(r[6]) if len(r) > 6 else 0.0
+            p_tot += safe_float(r) if len(r) > 3 else 0.0
+            fe_tot += safe_float(r) if len(r) > 4 else 0.0
+            w_tot += safe_float(r) if len(r) > 5 else 0.0
+            kcal_tot += safe_float(r) if len(r) > 6 else 0.0
 
     t_p, t_fe, t_w, t_kcal = get_daily_targets(sh)
 
@@ -318,11 +317,8 @@ def handle_daily_analysis(sh):
     )
 
 def handle_ocr_mode(text, imgs, ts_str):
-    save_chat_turn("ocr", "🖼️ Image to Txt", "", "u", text or "📷 [圖片轉文字]", ts_str)
     if not imgs:
-        rep = "請先拍攝或選擇包含文字的圖片，我會立即為你準確提取文字。"
-        save_chat_turn("ocr", "🖼️ Image to Txt", "", "b", rep, ts_str)
-        return rep
+        return "請先拍攝或選擇包含文字的圖片，我會立即為你準確提取文字。"
 
     prompt = (
         "你是一個高精度 OCR 文字提取引擎。請極速、100% 準確地提取圖片中的所有文字（保留原本的繁體中文/英文/數字、換行與段落結構）。"
@@ -333,12 +329,10 @@ def handle_ocr_mode(text, imgs, ts_str):
 
     parts = [prompt]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
-    rep = call_gemini_smart(parts, use_search=False, json_mode=False).strip()
-    save_chat_turn("ocr", "🖼️ Image to Txt", "", "b", rep, ts_str)
-    return rep
+    return call_gemini_smart(parts, use_search=False, json_mode=False).strip()
 
 def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     pid = proj.get("id", "advisor")
@@ -364,13 +358,14 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
     parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     rep = call_gemini_smart(parts, use_search=True, json_mode=False).strip()
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4/9] END ===
+
 
 
 # === [PART 5A/9] START ===
