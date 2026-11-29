@@ -157,34 +157,43 @@ def get_model_candidates():
     return _CACHED_MODELS
 # === [PART 2A/9] END ===
 
+
+
+
 # === [PART 2B/9] START ===
-# 【功能備註】智慧模型呼叫引擎（B段：自動降級重試、支援JSON輸出與聯網搜尋）
+# 【功能備註】智慧模型呼叫引擎（B段：自動降級重試、支援JSON輸出與聯網搜尋、極速低延遲思考配置）
 def call_gemini_smart(parts, use_search=False, json_mode=False):
     client = _get_client()
     last_err = None
     for m_name in get_model_candidates():
-        try:
-            kw = {}
-            if json_mode:
-                kw["response_mime_type"] = "application/json"
-            if use_search and not json_mode:
-                kw["tools"] = [{"_".join(["google", "search"]): {}}]
-            cfg = types.GenerateContentConfig(**kw) if kw else None
-            resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
-            if resp and resp.text:
-                return resp.text
-        except Exception as e:
-            last_err = e
-            if use_search and not json_mode:
-                try:
-                    resp2 = client.models.generate_content(model=m_name, contents=parts)
-                    if resp2 and resp2.text:
-                        return resp2.text
-                except Exception as e2:
-                    last_err = e2
-            continue
+        for disable_think in (True, False):
+            try:
+                kw = {}
+                if json_mode:
+                    kw["response_mime_type"] = "application/json"
+                if use_search and not json_mode:
+                    kw["tools"] = [{"_".join(["google", "search"]): {}}]
+                if disable_think:
+                    kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+                cfg = types.GenerateContentConfig(**kw) if kw else None
+                resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
+                if resp and resp.text:
+                    return resp.text
+            except Exception as e:
+                last_err = e
+                if disable_think and "thinking" in str(e).lower():
+                    continue
+                if use_search and not json_mode:
+                    try:
+                        resp2 = client.models.generate_content(model=m_name, contents=parts)
+                        if resp2 and resp2.text:
+                            return resp2.text
+                    except Exception as e2:
+                        last_err = e2
+                break
     raise RuntimeError(f"呼叫失敗：{last_err}")
 # === [PART 2B/9] END ===
+
 
 
 
