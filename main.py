@@ -670,8 +670,10 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 """
 # === [PART 6/9] END ===
 
+
+
 # === [PART 7/9] START ===
-# 【功能備註】前端核心引擎（獨立完整閉合script：載入雲端數據、渲染分頁、歡迎訊息、發送訊息與25秒超時保護）
+# 【功能備註】前端核心引擎（獨立完整閉合script：載入雲端數據、渲染分頁、歡迎訊息、發送訊息與55秒超時保護）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
@@ -725,7 +727,7 @@ function compressImage(file, maxDim = 1280, quality = 0.82){
 
 async function handleCam(inp){
   if(!inp.files || !inp.files.length) return;
-  let b64 = await compressImage(inp.files[0]);
+  let b64 = await compressImage(inp.files);
   inp.value = "";
   await sendPayload(document.getElementById("txt").value.trim(), [b64]);
 }
@@ -756,7 +758,7 @@ async function sendPayload(t, b64s){
   p.msgs.push({role: "u", text: uShow});
   let waitBubble = addMsg("⏳ 處理中...", "b");
   let ctrl = new AbortController();
-  let timer = setTimeout(() => ctrl.abort(), 25000);
+  let timer = setTimeout(() => ctrl.abort(), 55000);
   try {
     let r = await fetch("/api/chat", {
       method: "POST",
@@ -769,7 +771,7 @@ async function sendPayload(t, b64s){
     waitBubble.innerText = rep;
     p.msgs.push({role: "b", text: rep});
   } catch(e) {
-    waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 25 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
+    waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 55 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
   } finally {
     clearTimeout(timer);
     isSending = false;
@@ -783,7 +785,7 @@ async function loadAll(keepCur = false){
   let chatBox = document.getElementById("chat");
   if(chatBox) chatBox.innerHTML = "<div class='msg b'>⏳ 正在向伺服器請求雲端數據...</div>";
   let ctrl = new AbortController();
-  let timer = setTimeout(() => ctrl.abort(), 15000);
+  let timer = setTimeout(() => ctrl.abort(), 25000);
   try {
     let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin), {signal: ctrl.signal, cache: "no-store"});
     clearTimeout(timer);
@@ -801,7 +803,7 @@ async function loadAll(keepCur = false){
     renderTabs(); renderChat();
   } catch(e) {
     clearTimeout(timer);
-    let reason = e.name === "AbortError" ? "連線超過 15 秒（後端或 Google Sheets 喚醒中）" : e.message;
+    let reason = e.name === "AbortError" ? "連線超過 25 秒（後端或 Google Sheets 喚醒中）" : e.message;
     chatBox.innerHTML = "";
     addMsg("⚠️ 載入失敗：" + reason, "b");
     let bar = document.getElementById("chips");
@@ -892,7 +894,6 @@ loadAll(false);
 </script>
 """
 # === [PART 7/9] END ===
-
 
 
 
