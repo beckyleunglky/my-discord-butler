@@ -1,5 +1,5 @@
 # ==============================================================================
-# 【Genie 個人助理系統 — 全專案核心規格與 AI 協作維護總綱（貼於 main.py 頂部）】
+# 【Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（貼於 main.py 頂部）】
 # ==============================================================================
 #
 # 一、程式碼分段與防截斷規範
@@ -45,7 +45,30 @@
 # 2. 第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt；第二行配置 ➕ Project 管理彈窗
 #    （新建、改名、刪除）＋ 自訂 Project（配 Close Project 暫時收起與 Clear Project 徹底刪除雙掣）。
 # 3. 訊息氣泡右下角顯示本地 HH:MM 時間戳；前端圖片自動壓縮上傳；發送請求配置 55 秒 AbortController 超時保護。
+#
+# 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
+# ------------------------------------------------------------------------------
+# 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
+#    依賴套件（requirements.txt）：flask, google-genai, requests, pytz。
+#    免費版閒置約 15 分鐘會休眠，冷啟動喚醒需約 20-50 秒（前端已配 55 秒超時保護）。
+# 2. 必填環境變數（Render -> Environment Variables）：
+#    - GEMINI_API_KEY   ：Google Gemini API 金鑰
+#    - GAS_WEBAPP_URL   ：Google Apps Script 部署為「網頁應用程式」的執行網址（權限：所有人 Anyone）
+#    - APP_PIN          ：網頁登入驗證密碼（預設 1110，前端記憶於 localStorage["butler_pin"]）
+#    - TARGET_PROTEIN / TARGET_IRON / TARGET_WATER / TARGET_KCAL：每日預設營養目標（100 / 18 / 2000 / 1600）
+# 3. GAS 接口協議（Asia/Hong_Kong 時區）：
+#    - doGet(e) ：接收 ?sheet=<分頁名>，回傳 {"values": [[...], ...]}
+#    - doPost(e)：接收 JSON 執行 append（rows）、update（row_index, row）、delete（row_index）
+# 4. Google Sheets 分頁欄位標準：
+#    - intake         ：[日期, 時間, 項目, 份量, 蛋白質(g), 鐵質(mg), 熱量(kcal)]
+#    - accounting     ：[日期, 類別(食/衣/住/行/娛樂/醫療/其他), 項目, 數量, 單價, 總計, 付款方式]
+#    - medical record ：[日期, 類別(Body Measurement/Vital Signs/Lab Result), 指標名稱, 帶單位數值]
+#    - skin care      ：[日期, 時段(早/晚), 護膚品/面膜, 美容儀及模式, 皮膚狀況摘要]
+#    - Inventory      ：[日期, 項目, 出入庫數量(+/-), 剩餘]
+#    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
+#    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
+
 
 
 
