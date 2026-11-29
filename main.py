@@ -517,7 +517,7 @@ def process_message(user_id, text, imgs, proj):
 # === [PART 5/9] END ===
 
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與手機貼合雙行介面（上下按鈕嚴格單行不換行、兩行標籤列、即影相機與相冊雙按鈕、專案總管彈窗）
+# 【功能備註】前端網頁結構與手機貼合雙行介面（第一行3個固定標籤100%平均撐滿、第二行固定顯示Project管理與自訂專案）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -530,11 +530,12 @@ HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="view
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
 .tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:7px 8px;display:flex;flex-direction:column;gap:6px;z-index:10}
-.tabs-row{display:flex;flex-wrap:nowrap;gap:4px;align-items:center;width:100%;overflow-x:auto}
+.tabs-row{display:flex;gap:6px;align-items:center;width:100%}
+#fixedTabs .tab{flex:1;text-align:center;padding:7px 4px;font-size:12.5px}
 #projTabs{flex-wrap:wrap}
-.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:5px 7px;border-radius:14px;font-size:11.5px;white-space:nowrap;cursor:pointer;flex-shrink:0}
+.tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155;padding:5px 10px;border-radius:14px;font-size:12px;white-space:nowrap;cursor:pointer}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
-.tab.add{background:#059669;color:#fff;border:none;font-weight:700;margin-left:auto}
+.tab.add{background:#059669;color:#fff;border:none;font-weight:700}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:86%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
@@ -562,7 +563,7 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:9px 
 </style></head><body>
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
-  <div class="tabs-row" id="projTabs" style="display:none"></div>
+  <div class="tabs-row" id="projTabs"></div>
 </div>
 <div id="chat"><div class="msg b">⏳ 正在連線並同步雲端數據...</div></div>
 <div class="bar" id="chips"></div>
@@ -582,8 +583,9 @@ button.send{flex-shrink:0;background:#2563eb;color:#fff;border:none;padding:9px 
 # === [PART 6/9] END ===
 
 
+
 # === [PART 7/9] START ===
-# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（無損壓縮加快識別、即影即發、各分頁專屬精簡快捷鍵）
+# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（第一行3固定標籤滿版、第二行固定+Project與自訂專案、即影即發）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
@@ -666,21 +668,16 @@ function renderTabs(){
   add.className = "tab add";
   add.innerText = "➕ Project";
   add.onclick = openProjectManager;
-  fixedBox.appendChild(add);
+  projBox.appendChild(add);
 
   let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id));
-  if(customProjs.length > 0){
-    projBox.style.display = "flex";
-    customProjs.forEach(p => {
-      let b = document.createElement("button");
-      b.className = "tab" + (p.id === curId ? " active" : "");
-      b.innerText = p.name;
-      b.onclick = () => { curId = p.id; renderTabs(); renderChat(); };
-      projBox.appendChild(b);
-    });
-  } else {
-    projBox.style.display = "none";
-  }
+  customProjs.forEach(p => {
+    let b = document.createElement("button");
+    b.className = "tab" + (p.id === curId ? " active" : "");
+    b.innerText = p.name;
+    b.onclick = () => { curId = p.id; renderTabs(); renderChat(); };
+    projBox.appendChild(b);
+  });
 }
 
 function makeChip(label, onclickFn, extraClass){
@@ -732,6 +729,7 @@ function copyLastBotMsg(){
 }
 """
 # === [PART 7/9] END ===
+
 
 # === [PART 8/9] START ===
 # 【功能備註】前端訊息發送與專案改名/刪除互動邏輯（列出所有開啟中/已收起專案、改名、徹底刪除並拼合網頁）
