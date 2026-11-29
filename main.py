@@ -491,7 +491,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
 
 
 # === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、AI解析Prompt，不寫入chat_logs）
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、強制營養估算Prompt，不寫入chat_logs）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -528,21 +528,24 @@ def process_message(user_id, text, imgs, proj):
     prompt = (
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
         "{\n"
-        '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
+        '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml/1份", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
         '  "accounting": [{"category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
         '  "medical": [{"category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
         '  "skincare": [{"period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
         '  "inventory": [{"item": "物品名稱", "delta": 變動數量數字}]\n'
         "}\n"
         "【嚴格規則】\n"
-        "1. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他。\n"
-        "2. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
-        "3. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
-        "4. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
-        "5. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
-        "6. 若無該類別紀錄，回傳空陣列 []。"
+        "1. intake 營養估算規則（極重要）：凡有進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），絕對不可全部填 0（例如一碟咖哩豬扒軟殼蟹飯約 protein: 42, iron: 3.5, water: 0, kcal: 1050）；若為純維他命補充品無熱量則可填 0。\n"
+        "2. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他。\n"
+        "3. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
+        "4. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
+        "5. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
+        "6. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
+        "7. 若無該類別紀錄，回傳空陣列 []。"
     )
 # === [PART 5B/9] END ===
+
+
 
 
 
