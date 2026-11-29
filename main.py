@@ -661,15 +661,27 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 """
 # === [PART 6/9] END ===
 
-
 # === [PART 7/9] START ===
-# 【功能備註】前端核心載入與分頁渲染引擎（獨立閉合script區塊，確保loadAll必定執行）
+# 【功能備註】前端核心載入、分頁渲染與對話氣泡引擎（確保歡迎訊息、快捷列與發送按鈕100%可用）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
 function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
+
+function addMsg(t, cls){
+  let c = document.getElementById("chat"), d = document.createElement("div");
+  d.className = "msg " + cls;
+  let body = document.createElement("div");
+  body.innerText = t;
+  let tm = document.createElement("div");
+  tm.style.cssText = "font-size:10.5px;opacity:0.65;text-align:right;margin-top:4px";
+  tm.innerText = new Date().toTimeString().slice(0, 5);
+  d.appendChild(body); d.appendChild(tm);
+  c.appendChild(d); c.scrollTop = c.scrollHeight;
+  return body;
+}
 
 function updateImgBadge(){
   let n = document.getElementById("imgs").files.length;
@@ -700,13 +712,6 @@ function compressImage(file, maxDim = 1280, quality = 0.82){
     };
     reader.readAsDataURL(file);
   });
-}
-
-async function handleCam(inp){
-  if(!inp.files || !inp.files.length) return;
-  let b64 = await compressImage(inp.files[0]);
-  inp.value = "";
-  await sendPayload(document.getElementById("txt").value.trim(), [b64]);
 }
 
 async function loadAll(keepCur = false){
@@ -744,7 +749,6 @@ function renderTabs(){
   let projBox = document.getElementById("projTabs");
   fixedBox.innerHTML = "";
   projBox.innerHTML = "";
-
   ["record", "advisor", "ocr"].forEach(fid => {
     let fp = getProj(fid);
     if(fp){
@@ -755,13 +759,11 @@ function renderTabs(){
       fixedBox.appendChild(b);
     }
   });
-
   let add = document.createElement("button");
   add.className = "tab add";
   add.innerText = "➕ Project";
   add.onclick = () => { if(typeof openProjectManager === "function") openProjectManager(); };
   projBox.appendChild(add);
-
   let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id));
   customProjs.forEach(p => {
     let b = document.createElement("button");
@@ -820,32 +822,20 @@ function copyLastBotMsg(){
   let lastTxt = bots[bots.length - 1].text;
   navigator.clipboard.writeText(lastTxt).then(() => alert("✅ 已複製最新文字結果！")).catch(() => prompt("請手動複製：", lastTxt));
 }
-
-loadAll(false);
-</script>
 """
 # === [PART 7/9] END ===
 
 
-# === [PART 8A/9] START ===
-# 【功能備註】前端訊息發送與互動邏輯（A段：獨立script標籤、右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
-HTML_JS_2 = """<script>
-window.onerror = function(msg, url, line){
-  let c = document.getElementById("chat");
-  if(c) c.innerHTML += "<div class='msg b'>❌ 腳本錯誤 (第 " + line + " 行)：" + msg + "</div>";
-};
 
-function addMsg(t, cls){
-  let c = document.getElementById("chat"), d = document.createElement("div");
-  d.className = "msg " + cls;
-  let body = document.createElement("div");
-  body.innerText = t;
-  let tm = document.createElement("div");
-  tm.style.cssText = "font-size:10.5px;opacity:0.65;text-align:right;margin-top:4px";
-  tm.innerText = new Date().toTimeString().slice(0, 5);
-  d.appendChild(body); d.appendChild(tm);
-  c.appendChild(d); c.scrollTop = c.scrollHeight;
-  return body;
+
+# === [PART 8A/9] START ===
+# 【功能備註】前端訊息發送與互動邏輯（A段：圖片壓縮發送、25秒防卡死超時保護，並於PART 8C結尾統一啟動loadAll）
+HTML_JS_2 = """
+async function handleCam(inp){
+  if(!inp.files || !inp.files.length) return;
+  let b64 = await compressImage(inp.files[0]);
+  inp.value = "";
+  await sendPayload(document.getElementById("txt").value.trim(), [b64]);
 }
 
 async function quick(cmd){ await sendPayload(cmd, []); }
@@ -901,8 +891,6 @@ async function sendPayload(t, b64s){
   }
 }
 # === [PART 8A/9] END ===
-
-
 
 
 
