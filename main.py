@@ -516,9 +516,8 @@ def process_message(user_id, text, imgs, proj):
     return rep
 # === [PART 5/9] END ===
 
-
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與自適應比例介面（手機與Tablet自動按螢幕比例縮放按鈕高度與字體、三行標籤嚴格等高）
+# 【功能備註】前端網頁結構與全平台自適應介面（同時完美適配 Phone、Tablet、Desktop 寬螢幕居中與三行等高標籤）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -529,29 +528,31 @@ HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="view
 <link rel="manifest" href="/manifest.json">
 <title>Genie</title><style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column}
+html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#090d16;color:#f8fafc;display:flex;justify-content:center}
+.app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
 .tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px);display:flex;flex-direction:column;gap:clamp(6px,0.9dvh,10px);z-index:10}
 .tabs-row{display:flex;gap:clamp(5px,1vw,10px);align-items:center;width:100%}
 #fixedTabs .tab{flex:1;padding:0 6px}
 #projTabs{flex-wrap:wrap}
-.tab,.chip{height:clamp(30px,4.4dvh,44px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(9px,1.6vw,16px);border-radius:999px;font-size:clamp(12px,1.8dvh,15.5px);line-height:1;white-space:nowrap;cursor:pointer}
+.tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(12px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
+.tab:hover,.chip:hover{filter:brightness(1.12)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
 .tab.add{background:#059669;color:#fff;border:none;font-weight:700}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:clamp(12px,2dvh,20px);display:flex;flex-direction:column;gap:10px}
-.msg{max-width:86%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45;font-size:clamp(15px,2dvh,17px);word-break:break-word;overflow-wrap:anywhere}
+.msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:clamp(14.5px,1.9dvh,16px);word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(4px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155;overflow-x:auto}
+.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155;overflow-x:auto}
 .chip{background:#334155;color:#fff;border:none;flex-shrink:0}
 .chip.danger{background:#991b1b;color:#fff}
 .chip.ok{background:#047857;color:#fff}
 .inp{flex-shrink:0;width:100%;display:flex;gap:clamp(6px,1.2vw,12px);padding:6px clamp(8px,1.5vw,16px) calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
-.ico-btn{height:clamp(38px,5.2dvh,48px);padding:0 clamp(8px,1.4vw,14px);font-size:clamp(19px,2.6dvh,24px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:14px}
+.ico-btn{height:clamp(38px,5dvh,46px);padding:0 clamp(9px,1.4vw,14px);font-size:clamp(19px,2.5dvh,22px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:14px}
 .badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
-input[type=text]{flex:1;min-width:0;height:clamp(38px,5.2dvh,48px);padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:clamp(15px,2dvh,17px)}
-button.send{flex-shrink:0;height:clamp(38px,5.2dvh,48px);background:#2563eb;color:#fff;border:none;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.9dvh,16px);font-weight:600;cursor:pointer}
+input[type=text]{flex:1;min-width:0;height:clamp(38px,5dvh,46px);padding:0 15px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:clamp(14.5px,1.9dvh,16px)}
+button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:#fff;border:none;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
-.modal{width:100%;max-width:460px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.modal{width:100%;max-width:480px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
 .modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
 .modal-bd{padding:12px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .p-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -562,7 +563,7 @@ button.send{flex-shrink:0;height:clamp(38px,5.2dvh,48px);background:#2563eb;colo
 .p-btn{background:#334155;color:#fff;border:none;border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer}
 .p-btn.del{background:#991b1b}
 .new-btn{background:#059669;color:#fff;border:none;border-radius:12px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;text-align:center}
-</style></head><body>
+</style></head><body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
   <div class="tabs-row" id="projTabs"></div>
@@ -575,6 +576,7 @@ button.send{flex-shrink:0;height:clamp(38px,5.2dvh,48px);background:#2563eb;colo
   <input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
   <button class="send" id="sendBtn" onclick="sendMsg()">發送</button>
 </div>
+</div>
 <div class="modal-bg" id="projModal" onclick="if(event.target===this)closeModal()">
   <div class="modal">
     <div class="modal-hd"><span>📂 所有專案管理</span><button class="p-btn" onclick="closeModal()">✕</button></div>
@@ -583,6 +585,7 @@ button.send{flex-shrink:0;height:clamp(38px,5.2dvh,48px);background:#2563eb;colo
 </div>
 """
 # === [PART 6/9] END ===
+
 
 
 
