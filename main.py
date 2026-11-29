@@ -109,7 +109,7 @@ def get_daily_targets(sh):
         for r in ws.get_all_values():
             if len(r) < 2:
                 continue
-            k, v = str(r).lower(), safe_float(r, 0)
+            k, v = str(r[0]).lower(), safe_float(r[1], 0)
             if v <= 0:
                 continue
             if "protein" in k or "蛋白" in k:
@@ -123,9 +123,12 @@ def get_daily_targets(sh):
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
 
+
+
 # === [PART 2A/9] START ===
-# 【功能備註】實時查詢可用模型清單（A段：動態抓取正式版Flash模型、過濾預覽版、設15秒防卡死超時）
+# 【功能備註】實時查詢可用模型清單（A段：動態抓取正式版Flash模型、優先輕量極速型號、設15秒防卡死超時）
 _CACHED_MODELS = []
+_NO_THINK_UNSUPPORTED = set()
 
 def _get_client():
     k = os.environ.get("_".join(["GEMINI", "API", "KEY"]), "").strip()
@@ -138,35 +141,37 @@ def get_model_candidates():
     if _CACHED_MODELS:
         return _CACHED_MODELS
     client = _get_client()
-    stable, backup = [], []
+    lite_flash, std_flash, backup = [], [], []
     for m in client.models.list():
         actions = getattr(m, "supported_actions", None) or []
         if "generateContent" not in actions:
             continue
         name = (getattr(m, "name", "") or "").replace("models/", "")
         low = name.lower()
-        if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer", "thinking", "deep-research")):
+        if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer", "thinking", "deep-research", "preview", "exp")):
             continue
-        if "flash" in low and "preview" not in low and "exp" not in low:
-            stable.append(name)
-        elif "preview" not in low and "exp" not in low:
+        if "flash-lite" in low:
+            lite_flash.append(name)
+        elif "flash" in low:
+            std_flash.append(name)
+        else:
             backup.append(name)
-    stable.sort(reverse=True)
+    lite_flash.sort(reverse=True)
+    std_flash.sort(reverse=True)
     backup.sort(reverse=True)
-    _CACHED_MODELS = (stable + backup)[:3]
+    _CACHED_MODELS = (std_flash + lite_flash + backup)[:3]
     return _CACHED_MODELS
 # === [PART 2A/9] END ===
 
 
-
-
 # === [PART 2B/9] START ===
-# 【功能備註】智慧模型呼叫引擎（B段：自動降級重試、支援JSON輸出與聯網搜尋、極速低延遲思考配置）
+# 【功能備註】智慧模型呼叫引擎（B段：自動降級重試、支援JSON輸出與聯網搜尋、記憶模型思考配置免重複試錯）
 def call_gemini_smart(parts, use_search=False, json_mode=False):
     client = _get_client()
     last_err = None
     for m_name in get_model_candidates():
-        for disable_think in (True, False):
+        think_opts = (False,) if m_name in _NO_THINK_UNSUPPORTED else (True, False)
+        for disable_think in think_opts:
             try:
                 kw = {}
                 if json_mode:
@@ -181,7 +186,8 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
                     return resp.text
             except Exception as e:
                 last_err = e
-                if disable_think and "thinking" in str(e).lower():
+                if disable_think:
+                    _NO_THINK_UNSUPPORTED.add(m_name)
                     continue
                 if use_search and not json_mode:
                     try:
@@ -193,8 +199,6 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
                 break
     raise RuntimeError(f"呼叫失敗：{last_err}")
 # === [PART 2B/9] END ===
-
-
 
 
 
@@ -299,12 +303,12 @@ def handle_daily_analysis(sh):
     if ws:
         rows = ws.get_all_values()
         for r in rows[1:]:
-            if not r or today_str not in str(r):
+            if not r or today_str not in str(r[0]):
                 continue
-            p_tot += safe_float(r) if len(r) > 3 else 0.0
-            fe_tot += safe_float(r) if len(r) > 4 else 0.0
-            w_tot += safe_float(r) if len(r) > 5 else 0.0
-            kcal_tot += safe_float(r) if len(r) > 6 else 0.0
+            p_tot += safe_float(r[3]) if len(r) > 3 else 0.0
+            fe_tot += safe_float(r[4]) if len(r) > 4 else 0.0
+            w_tot += safe_float(r[5]) if len(r) > 5 else 0.0
+            kcal_tot += safe_float(r[6]) if len(r) > 6 else 0.0
 
     t_p, t_fe, t_w, t_kcal = get_daily_targets(sh)
 
@@ -339,7 +343,7 @@ def handle_ocr_mode(text, imgs, ts_str):
 
     parts = [prompt]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     rep = call_gemini_smart(parts, use_search=False, json_mode=False).strip()
@@ -370,7 +374,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
     parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     rep = call_gemini_smart(parts, use_search=True, json_mode=False).strip()
@@ -378,8 +382,9 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     return rep
 # === [PART 4/9] END ===
 
+
 # === [PART 5A/9] START ===
-# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（A段：庫存餘數計算與寫入五大分頁，直接回報實際寫入的分頁名稱）
+# 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：修正Inventory欄位索引、庫存餘數計算與正式寫入Google Sheets）
 PENDING_RECORDS = {}
 
 def get_inventory_balances(sh):
@@ -494,8 +499,9 @@ def commit_pending_to_sheets(sh, data, hk_now):
 # === [PART 5A/9] END ===
 
 
+
 # === [PART 5B/9] START ===
-# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（B段：五大分頁AI結構化解析與預覽確認邏輯，Record對話不寫入chat_logs）
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、AI解析Prompt，不寫入chat_logs）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -546,7 +552,12 @@ def process_message(user_id, text, imgs, proj):
         "5. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
         "6. 若無該類別紀錄，回傳空陣列 []。"
     )
+# === [PART 5B/9] END ===
 
+
+
+# === [PART 5C/9] START ===
+# 【功能備註】Record 多模態解析執行與實際分頁預覽卡片生成（C段：修正圖片base64解碼、呼叫Gemini並生成五大分頁預覽）
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
     for img_b64 in (imgs or []):
         raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
@@ -595,7 +606,7 @@ def process_message(user_id, text, imgs, proj):
                 preview.append(f"• 📦 [Inventory] {iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
 
     return "\n".join(preview)
-# === [PART 5B/9] END ===
+# === [PART 5C/9] END ===
 
 
 
@@ -671,10 +682,9 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 # === [PART 6/9] END ===
 
 
-
-# === [PART 7/9] START ===
-# 【功能備註】前端核心引擎（獨立完整閉合script：載入雲端數據、渲染分頁、歡迎訊息、發送訊息與55秒超時保護）
-HTML_JS_1 = """<script>
+# === [PART 7A/9] START ===
+# 【功能備註】前端核心引擎（A段：獨立完整閉合script、時間戳氣泡、圖片極速壓縮、55秒發送超時保護）
+HTML_JS_1A = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
@@ -727,7 +737,7 @@ function compressImage(file, maxDim = 1280, quality = 0.82){
 
 async function handleCam(inp){
   if(!inp.files || !inp.files.length) return;
-  let b64 = await compressImage(inp.files);
+  let b64 = await compressImage(inp.files[0]);
   inp.value = "";
   await sendPayload(document.getElementById("txt").value.trim(), [b64]);
 }
@@ -780,7 +790,14 @@ async function sendPayload(t, b64s){
     c.scrollTop = c.scrollHeight;
   }
 }
+"""
+# === [PART 7A/9] END ===
 
+
+
+# === [PART 7B/9] START ===
+# 【功能備註】前端核心引擎（B段：雲端數據同步、分頁渲染、歡迎訊息與快捷鍵列，並拼合HTML_JS_1）
+HTML_JS_1B = """
 async function loadAll(keepCur = false){
   let chatBox = document.getElementById("chat");
   if(chatBox) chatBox.innerHTML = "<div class='msg b'>⏳ 正在向伺服器請求雲端數據...</div>";
@@ -893,7 +910,11 @@ function copyLastBotMsg(){
 loadAll(false);
 </script>
 """
-# === [PART 7/9] END ===
+
+HTML_JS_1 = HTML_JS_1A + HTML_JS_1B
+# === [PART 7B/9] END ===
+
+
 
 
 
