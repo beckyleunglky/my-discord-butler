@@ -518,7 +518,7 @@ def process_message(user_id, text, imgs, proj):
 
 
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（上下兩排固定快捷列皆100%平均撐滿寬度、三行標籤嚴格等高、適配Phone/Tablet/Desktop）
+# 【功能備註】前端網頁結構與全平台自適應介面（選中標籤改用沉穩焦糖色呼應Genie圖示、上下固定列100%滿版、適配Phone/Tablet/Desktop）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -538,15 +538,15 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(11.5px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
 .tab:hover,.chip:hover{filter:brightness(1.12)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
-.tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
-.tab.add{background:#059669;color:#fff;border:none;font-weight:700}
+.tab.active{background:#9a5b13;color:#fef3c7;border:1px solid #d97706;font-weight:600}
+.tab.add{background:#334155;color:#f8fafc;border:1px solid #475569;font-weight:600}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:clamp(12px,2dvh,20px);display:flex;flex-direction:column;gap:10px}
 .msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:clamp(14.5px,1.9dvh,16px);word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155}
 .chip{flex:1;min-width:0;padding:0 4px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis}
 .chip.danger{background:#991b1b;color:#fff}
-.chip.ok{background:#047857;color:#fff}
+.chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
 .inp{flex-shrink:0;width:100%;display:flex;gap:clamp(6px,1.2vw,12px);padding:6px clamp(8px,1.5vw,16px) calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
 .ico-btn{height:clamp(38px,5dvh,46px);padding:0 clamp(9px,1.4vw,14px);font-size:clamp(19px,2.5dvh,22px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:14px}
 .badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
@@ -563,7 +563,7 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 .p-acts{display:flex;gap:6px;flex-shrink:0}
 .p-btn{background:#334155;color:#fff;border:none;border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer}
 .p-btn.del{background:#991b1b}
-.new-btn{background:#059669;color:#fff;border:none;border-radius:12px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;text-align:center}
+.new-btn{background:#9a5b13;color:#fef3c7;border:1px solid #d97706;border-radius:12px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;text-align:center}
 </style></head><body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
