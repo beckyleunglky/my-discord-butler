@@ -587,9 +587,8 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 """
 # === [PART 6/9] END ===
 
-
 # === [PART 7/9] START ===
-# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（第一行3固定標籤滿版、第二行固定+Project與自訂專案、即影即發）
+# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（第一行3固定標籤滿版、第二行固定+Project與自訂專案、自訂專案配Close與Clear雙掣）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
 if(pin) localStorage.setItem("butler_pin", pin);
@@ -718,7 +717,8 @@ function renderChat(){
     bar.appendChild(makeChip("💰 理財分析", () => quick("幫我分析下今個月洗費狀況"), ""));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   } else {
-    bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, "danger"));
+    bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, ""));
+    bar.appendChild(makeChip("🗑️ Clear Project", clearCurrentProject, "danger"));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   }
 }
@@ -736,7 +736,7 @@ function copyLastBotMsg(){
 
 
 # === [PART 8/9] START ===
-# 【功能備註】前端訊息發送與專案改名/刪除互動邏輯（列出所有開啟中/已收起專案、改名、徹底刪除並拼合網頁）
+# 【功能備註】前端訊息發送與專案改名/刪除互動邏輯（支援底部一鍵Clear真刪除、彈窗管理所有專案、改名並拼合網頁）
 HTML_JS_2 = """
 function addMsg(t, cls){
   let c = document.getElementById("chat"), d = document.createElement("div");
@@ -794,11 +794,17 @@ async function sendPayload(t, b64s){
 
 function closeCurrentProject(){
   let p = getProj(curId);
-  if(!p || !confirm("要收起「" + p.name + "」分頁嗎？（所有雲端對話仍保留，隨時可在「➕ Project」重開）")) return;
+  if(!p || !confirm("要暫時收起「" + p.name + "」分頁嗎？（所有雲端對話仍保留，隨時可在「➕ Project」重新叫出）")) return;
   if(!closedTabs.includes(curId)) closedTabs.push(curId);
   localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
   curId = "record";
   renderTabs(); renderChat();
+}
+
+async function clearCurrentProject(){
+  let p = getProj(curId);
+  if(!p) return;
+  await deleteProject(p);
 }
 
 function closeModal(){ document.getElementById("projModal").style.display = "none"; }
@@ -881,7 +887,7 @@ async function renameProject(p){
   p.name = newName.trim();
   renderTabs();
   if(curId === p.id) renderChat();
-  openProjectManager();
+  if(document.getElementById("projModal").style.display === "flex") openProjectManager();
   await fetch("/api/rename_proj", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -890,12 +896,13 @@ async function renameProject(p){
 }
 
 async function deleteProject(p){
-  if(!confirm("⚠️ 確定要徹底刪除「" + p.name + "」嗎？\\n此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
+  if(!confirm("⚠️ 確定要徹底清除並刪除「" + p.name + "」嗎？\\n此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
   delete projects[p.id];
   closedTabs = closedTabs.filter(x => x !== p.id);
   localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
   if(curId === p.id) curId = "record";
-  renderTabs(); renderChat(); openProjectManager();
+  renderTabs(); renderChat();
+  if(document.getElementById("projModal").style.display === "flex") openProjectManager();
   await fetch("/api/delete_proj", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -908,6 +915,7 @@ loadAll(false);
 
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 8/9] END ===
+
 
 # === [PART 9/9] START ===
 # 【功能備註】Flask 伺服器 API 路由與啟動入口（處理前端對話、專案建立/改名/刪除、PWA 圖示與伺服器啟動）
