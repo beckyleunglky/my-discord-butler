@@ -516,8 +516,9 @@ def process_message(user_id, text, imgs, proj):
     return rep
 # === [PART 5/9] END ===
 
+
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（同時完美適配 Phone、Tablet、Desktop 寬螢幕居中與三行等高標籤）
+# 【功能備註】前端網頁結構與全平台自適應介面（上下兩排固定快捷列皆100%平均撐滿寬度、三行標籤嚴格等高、適配Phone/Tablet/Desktop）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -532,9 +533,9 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
 .tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px);display:flex;flex-direction:column;gap:clamp(6px,0.9dvh,10px);z-index:10}
 .tabs-row{display:flex;gap:clamp(5px,1vw,10px);align-items:center;width:100%}
-#fixedTabs .tab{flex:1;padding:0 6px}
+#fixedTabs .tab{flex:1;min-width:0;padding:0 4px}
 #projTabs{flex-wrap:wrap}
-.tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(12px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
+.tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(11.5px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
 .tab:hover,.chip:hover{filter:brightness(1.12)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
 .tab.active{background:#2563eb;color:#fff;border-color:#3b82f6;font-weight:600}
@@ -542,8 +543,8 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:clamp(12px,2dvh,20px);display:flex;flex-direction:column;gap:10px}
 .msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:clamp(14.5px,1.9dvh,16px);word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155;overflow-x:auto}
-.chip{background:#334155;color:#fff;border:none;flex-shrink:0}
+.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155}
+.chip{flex:1;min-width:0;padding:0 4px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis}
 .chip.danger{background:#991b1b;color:#fff}
 .chip.ok{background:#047857;color:#fff}
 .inp{flex-shrink:0;width:100%;display:flex;gap:clamp(6px,1.2vw,12px);padding:6px clamp(8px,1.5vw,16px) calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
@@ -585,8 +586,6 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 </div>
 """
 # === [PART 6/9] END ===
-
-
 
 
 # === [PART 7/9] START ===
