@@ -133,19 +133,21 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
 # === [PART 2/9] END ===
 
 # === [PART 3/9] START ===
-# 【功能備註】雲端專案與對話資料庫（新增固定頁 Image to Txt、專案改名、徹底刪除雲端紀錄、Sheets 唯讀摘要）
+# 【功能備註】雲端專案與對話資料庫（對齊Sheets原有6欄順序、支援專案改名與徹底刪除雲端紀錄、Sheets唯讀摘要）
 def get_chat_ws(sh):
     ws = get_ws_ci(sh, "chat_logs")
     if not ws:
         ws = sh.add_worksheet(title="chat_logs", rows=2000, cols=6)
-        ws.append_row(["時間", "專案ID", "專案名稱", "角色設定", "發言者", "內容"], value_input_option="USER_ENTERED")
+        ws.append_row(["ProjectID", "Project名", "人設指令", "角色", "內容", "時間"], value_input_option="USER_ENTERED")
     return ws
 
 def save_chat_turn(pid, pname, persona, role, text, ts_str):
+    if pid == "record":
+        return
     try:
         sh = get_sheet()
         ws = get_chat_ws(sh)
-        ws.append_row([ts_str, pid, pname, persona, role, text], value_input_option="USER_ENTERED")
+        ws.append_row([pid, pname, persona, role, text, ts_str], value_input_option="USER_ENTERED")
     except Exception:
         pass
 
@@ -160,24 +162,24 @@ def load_cloud_projects():
         ws = get_chat_ws(sh)
         rows = ws.get_all_values()
         for r in rows[1:]:
-            if len(r) < 6:
+            if len(r) < 5:
                 continue
             pid = str(r).strip()
             pname = str(r).strip() or pid
             persona = str(r).strip()
             role = str(r).strip()
             msg_txt = str(r)
-            if not pid:
+            if not pid or pid == "record":
                 continue
             if pid not in projs:
-                mode = "record" if pid == "record" else ("ocr" if pid == "ocr" else "consultant")
+                mode = "ocr" if pid == "ocr" else "consultant"
                 projs[pid] = {"id": pid, "name": pname, "mode": mode, "persona": persona, "msgs": []}
             else:
-                if pname and pid not in ("record", "advisor", "ocr"):
+                if pname and pid not in ("advisor", "ocr"):
                     projs[pid]["name"] = pname
                 if persona:
                     projs[pid]["persona"] = persona
-            if msg_txt and msg_txt != "已建立專案":
+            if msg_txt and msg_txt not in ("created", "已建立專案") and role in ("u", "b"):
                 projs[pid]["msgs"].append({"role": role, "text": msg_txt})
         for pid in projs:
             projs[pid]["msgs"] = projs[pid]["msgs"][-30:]
@@ -193,8 +195,8 @@ def rename_cloud_project(pid, new_name):
         ws = get_chat_ws(sh)
         rows = ws.get_all_values()
         for idx, r in enumerate(rows[1:], start=2):
-            if len(r) > 1 and str(r).strip() == pid:
-                ws.update_cell(idx, 3, new_name)
+            if len(r) > 0 and str(r).strip() == pid:
+                ws.update_cell(idx, 2, new_name)
     except Exception:
         pass
 
@@ -205,7 +207,7 @@ def delete_cloud_project(pid):
         sh = get_sheet()
         ws = get_chat_ws(sh)
         rows = ws.get_all_values()
-        to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 1 and str(r).strip() == pid]
+        to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 0 and str(r).strip() == pid]
         for idx in reversed(to_del):
             ws.delete_rows(idx)
     except Exception:
@@ -227,6 +229,8 @@ def build_sheets_context(sh):
         lines.append(f"本月累計消費：${m_total:g}")
     return "\n".join(lines)
 # === [PART 3/9] END ===
+
+
 
 # === [PART 4/9] START ===
 # 【功能備註】Daily Analysis 四行精簡進度、專屬 Image to Txt 極速 OCR 通道、支援 Google 聯網搜尋的 Consultant 問答
@@ -317,8 +321,9 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     return rep
 # === [PART 4/9] END ===
 
+
 # === [PART 5/9] START ===
-# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（有講入庫/出庫先寫入並自動累計剩餘、預覽確認入表）
+# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（Record對話不寫入chat_logs、有講入庫/出庫先寫入並自動累計剩餘）
 PENDING_RECORDS = {}
 
 def get_inventory_balances(sh):
@@ -330,10 +335,10 @@ def get_inventory_balances(sh):
     for r in rows[1:]:
         if len(r) < 3:
             continue
-        item = str(r[1]).strip()
+        item = str(r).strip()
         if not item:
             continue
-        qty = safe_float(r[2])
+        qty = safe_float(r)
         balances[item] = round(balances.get(item, 0.0) + qty, 2)
     return balances
 
@@ -435,33 +440,22 @@ def process_message(user_id, text, imgs, proj):
     if mode != "record":
         return handle_consultant_mode(sh, clean_txt, imgs or [], proj, ts_str)
 
-    save_chat_turn("record", "📝 Record", "", "u", clean_txt or "📷 [圖片紀錄]", ts_str)
-
     if clean_txt.lower() in ("ok", "confirm", "確認", "好", "係", "入表"):
         pending = PENDING_RECORDS.pop(user_id, None)
         if not pending:
-            rep = "⚠️ 目前沒有待確認的預覽紀錄。"
-        else:
-            summary = commit_pending_to_sheets(sh, pending, hk_now)
-            rep = f"✅ 已成功寫入 Google Sheets（{summary}）！"
-        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-        return rep
+            return "⚠️ 目前沒有待確認的預覽紀錄。"
+        summary = commit_pending_to_sheets(sh, pending, hk_now)
+        return f"✅ 已成功寫入 Google Sheets（{summary}）！"
 
     if clean_txt in ("取消", "cancel", "Cancel", "唔要", "算"):
         PENDING_RECORDS.pop(user_id, None)
-        rep = "🗑️ 已取消剛才的預覽紀錄。"
-        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-        return rep
+        return "🗑️ 已取消剛才的預覽紀錄。"
 
     if "蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in clean_txt.lower()):
-        rep = handle_daily_analysis(sh)
-        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-        return rep
+        return handle_daily_analysis(sh)
 
     if "存貨" in clean_txt or "inventory" in clean_txt.lower():
-        rep = handle_inventory_query(sh)
-        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-        return rep
+        return handle_inventory_query(sh)
 
     prompt = (
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
@@ -479,7 +473,7 @@ def process_message(user_id, text, imgs, proj):
 
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
     for img_b64 in (imgs or []):
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
@@ -489,15 +483,11 @@ def process_message(user_id, text, imgs, proj):
     try:
         parsed = json.loads(raw_json)
     except Exception:
-        rep = "⚠️ 無法解析紀錄內容，請嘗試用更簡潔的文字再輸入一次。"
-        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-        return rep
+        return "⚠️ 無法解析紀錄內容，請嘗試用更簡潔的文字再輸入一次。"
 
     has_any = any(parsed.get(k) for k in ("intake", "accounting", "weight", "inventory"))
     if not has_any:
-        rep = "🤔 未偵測到可入表的飲食、消費、體重或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
-        save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-        return rep
+        return "🤔 未偵測到可入表的飲食、消費、體重或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
 
     PENDING_RECORDS[user_id] = parsed
     preview = ["📋 預覽確認（按「✅ Confirm」正式入表）："]
@@ -517,10 +507,9 @@ def process_message(user_id, text, imgs, proj):
                 sign = "+" if d > 0 else ""
                 preview.append(f"• 📦 出入庫：{iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
 
-    rep = "\n".join(preview)
-    save_chat_turn("record", "📝 Record", "", "b", rep, ts_str)
-    return rep
+    return "\n".join(preview)
 # === [PART 5/9] END ===
+
 
 # === [PART 6/9] START ===
 # 【功能備註】前端網頁結構與全平台自適應介面（所有選中標籤統一改用焦糖琥珀色、上下固定列100%滿版、適配Phone/Tablet/Desktop）
