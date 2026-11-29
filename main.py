@@ -811,8 +811,13 @@ function copyLastBotMsg(){
 # === [PART 7/9] END ===
 
 # === [PART 8A/9] START ===
-# 【功能備註】前端訊息發送與互動邏輯（A段：右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
+# 【功能備註】前端訊息發送與互動邏輯（A段：全域錯誤捕捉、右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
 HTML_JS_2 = """
+window.onerror = function(msg, url, line){
+  let c = document.getElementById("chat");
+  if(c) c.innerHTML = "<div class='msg b'>❌ 前端腳本錯誤 (第 " + line + " 行)：" + msg + "</div>";
+};
+
 function addMsg(t, cls){
   let c = document.getElementById("chat"), d = document.createElement("div");
   d.className = "msg " + cls;
@@ -880,8 +885,8 @@ async function sendPayload(t, b64s){
 }
 # === [PART 8A/9] END ===
 
-# === [PART 8B-1/9] START ===
-# 【功能備註】前端專案總管與互動邏輯（B1段：Close暫時收起、Clear徹底刪除、改名、建立新專案，精準對齊PART 9路由）
+# === [PART 8B/9] START ===
+# 【功能備註】前端專案總管與互動邏輯（B段：Close暫時收起、Clear徹底刪除、改名、建立新專案）
 function closeCurrentProject(){
   let p = getProj(curId);
   if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
@@ -957,10 +962,10 @@ async function createNewProject(){
     alert("❌ 建立失敗：" + e.message);
   }
 }
-# === [PART 8B-1/9] END ===
+# === [PART 8B/9] END ===
 
-# === [PART 8B-2/9] START ===
-# 【功能備註】前端專案總管與互動邏輯（B2段：套用深色.p-item卡片渲染管理彈窗、閉合HTML與啟動loadAll）
+# === [PART 8C/9] START ===
+# 【功能備註】前端專案總管與互動邏輯（C段：套用深色.p-item卡片渲染管理彈窗、閉合HTML與啟動loadAll）
 function closeModal(){
   document.getElementById("projModal").style.display = "none";
 }
@@ -1026,12 +1031,14 @@ function openProjectManager(){
   m.style.display = "flex";
 }
 
-loadAll(false);
+setTimeout(() => { loadAll(false); }, 50);
 </script></body></html>
 """
 
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
-# === [PART 8B-2/9] END ===
+# === [PART 8C/9] END ===
+
+
 
 
 # === [PART 9/9] START ===
