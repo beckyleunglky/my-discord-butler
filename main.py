@@ -1,7 +1,8 @@
 # === [PART 1/9] START ===
-# 【功能備註】基礎設定與 Google Sheets 連線引擎（自動掃描偵測任何名稱的Google憑證環境變數、安全數字解析）
+# 【功能備註】基礎設定與 Google Sheets 連線引擎（同時支援環境變數JSON、Secret Files檔案、及拆開的Private Key變數）
 import os
 import re
+import glob
 import json
 import base64
 from datetime import datetime
@@ -25,22 +26,49 @@ def safe_float(val, default=0.0):
     except Exception:
         return default
 
-def get_sheet():
-    info = None
+def _find_service_account_info():
     for k, v in os.environ.items():
         val = str(v or "").strip()
         if "private_key" in val and "client_email" in val:
-            try:
-                info = json.loads(val)
-                break
-            except Exception:
+            for cand in (val, val.replace("\\n", "\n")):
                 try:
-                    info = json.loads(val.replace("\\n", "\n"))
-                    break
+                    return json.loads(cand)
                 except Exception:
                     pass
+
+    search_paths = glob.glob("/etc/secrets/*") + glob.glob("*.json") + glob.glob("/app/*.json")
+    for p in search_paths:
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    txt = f.read()
+                if "private_key" in txt and "client_email" in txt:
+                    return json.loads(txt)
+            except Exception:
+                pass
+
+    pk = ""
+    ce = ""
+    for k, v in os.environ.items():
+        kl = k.lower()
+        val = str(v or "").strip()
+        if "private_key" in kl and "BEGIN PRIVATE KEY" in val:
+            pk = val.replace("\\n", "\n")
+        elif "client_email" in kl and "@" in val:
+            ce = val
+    if pk and ce:
+        return {
+            "type": "service_account",
+            "client_email": ce,
+            "private_key": pk,
+            "token_uri": "https://googleapis.com"
+        }
+    return None
+
+def get_sheet():
+    info = _find_service_account_info()
     if not info:
-        raise RuntimeError("在 Render 環境變數中找不到包含 private_key 的 Google 服務帳號 JSON")
+        raise RuntimeError("在環境變數與 Secret Files 中皆找不到 Google 服務帳號憑證")
 
     scopes = [
         "https://googleapis.com",
@@ -59,7 +87,7 @@ def get_sheet():
 
     files = gc.list_spreadsheet_files()
     if files:
-        return gc.open_by_key(files[0]["id"])
+        return gc.open_by_key(files["id"])
     raise RuntimeError("服務帳號下找不到任何已共用的 Google 試算表")
 
 def get_ws_ci(sh, name):
@@ -79,7 +107,7 @@ def get_daily_targets(sh):
         for r in ws.get_all_values():
             if len(r) < 2:
                 continue
-            k, v = str(r[0]).lower(), safe_float(r[1], 0)
+            k, v = str(r).lower(), safe_float(r, 0)
             if v <= 0:
                 continue
             if "protein" in k or "蛋白" in k:
@@ -92,6 +120,7 @@ def get_daily_targets(sh):
                 kcal_tgt = v
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
+
 
 
 # === [PART 2/9] START ===
