@@ -133,7 +133,7 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
 # === [PART 2/9] END ===
 
 # === [PART 3/9] START ===
-# 【功能備註】雲端專案與對話資料庫（對齊Sheets原有6欄順序、支援專案改名與徹底刪除雲端紀錄、Sheets唯讀摘要）
+# 【功能備註】雲端專案與對話資料庫（嚴格對齊Sheets原有6欄順序、支援專案建立/改名/徹底刪除、Record不入log）
 def get_chat_ws(sh):
     ws = get_ws_ci(sh, "chat_logs")
     if not ws:
@@ -142,14 +142,12 @@ def get_chat_ws(sh):
     return ws
 
 def save_chat_turn(pid, pname, persona, role, text, ts_str):
-    if pid == "record":
-        return
-    try:
-        sh = get_sheet()
-        ws = get_chat_ws(sh)
-        ws.append_row([pid, pname, persona, role, text, ts_str], value_input_option="USER_ENTERED")
-    except Exception:
-        pass
+    if not pid or pid == "record":
+        return True
+    sh = get_sheet()
+    ws = get_chat_ws(sh)
+    ws.append_row([pid, pname, persona, role, text, ts_str], value_input_option="USER_ENTERED")
+    return True
 
 def load_cloud_projects():
     projs = {
@@ -190,28 +188,22 @@ def load_cloud_projects():
 def rename_cloud_project(pid, new_name):
     if not pid or not new_name or pid in ("record", "advisor", "ocr"):
         return
-    try:
-        sh = get_sheet()
-        ws = get_chat_ws(sh)
-        rows = ws.get_all_values()
-        for idx, r in enumerate(rows[1:], start=2):
-            if len(r) > 0 and str(r).strip() == pid:
-                ws.update_cell(idx, 2, new_name)
-    except Exception:
-        pass
+    sh = get_sheet()
+    ws = get_chat_ws(sh)
+    rows = ws.get_all_values()
+    for idx, r in enumerate(rows[1:], start=2):
+        if len(r) > 0 and str(r).strip() == pid:
+            ws.update_cell(idx, 2, new_name)
 
 def delete_cloud_project(pid):
     if not pid or pid in ("record", "advisor", "ocr"):
         return
-    try:
-        sh = get_sheet()
-        ws = get_chat_ws(sh)
-        rows = ws.get_all_values()
-        to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 0 and str(r).strip() == pid]
-        for idx in reversed(to_del):
-            ws.delete_rows(idx)
-    except Exception:
-        pass
+    sh = get_sheet()
+    ws = get_chat_ws(sh)
+    rows = ws.get_all_values()
+    to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 0 and str(r).strip() == pid]
+    for idx in reversed(to_del):
+        ws.delete_rows(idx)
 
 def build_sheets_context(sh):
     lines = []
@@ -229,6 +221,7 @@ def build_sheets_context(sh):
         lines.append(f"本月累計消費：${m_total:g}")
     return "\n".join(lines)
 # === [PART 3/9] END ===
+
 
 
 
@@ -1008,24 +1001,33 @@ def api_new_proj():
     proj = data.get("proj") or {}
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
-    save_chat_turn(proj.get("id", ""), proj.get("name", ""), proj.get("persona", ""), "b", "已建立專案", ts_str)
-    return jsonify({"ok": True})
+    try:
+        save_chat_turn(proj.get("id", ""), proj.get("name", ""), proj.get("persona", ""), "sys", "created", ts_str)
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 @app.route("/api/rename_proj", methods=["POST"])
 def api_rename_proj():
     data = request.get_json(silent=True) or {}
     if not check_pin(data.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
-    rename_cloud_project(data.get("id", ""), data.get("name", ""))
-    return jsonify({"ok": True})
+    try:
+        rename_cloud_project(data.get("id", ""), data.get("name", ""))
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 @app.route("/api/delete_proj", methods=["POST"])
 def api_delete_proj():
     data = request.get_json(silent=True) or {}
     if not check_pin(data.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
-    delete_cloud_project(data.get("id", ""))
-    return jsonify({"ok": True})
+    try:
+        delete_cloud_project(data.get("id", ""))
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 @app.route("/api/chat", methods=["POST"])
 def api_chat():
@@ -1042,4 +1044,5 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 9/9] END ===
+
 
