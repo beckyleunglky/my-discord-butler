@@ -133,8 +133,12 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
 # === [PART 2/9] END ===
 
 
+
 # === [PART 3/9] START ===
-# 【功能備註】雲端專案與對話資料庫（修正r[0]~r[4]欄位索引、嚴格對齊Sheets原有6欄順序、Record不入log）
+# 【功能備註】雲端專案與對話資料庫（安全欄位取值、不靜默吞錯、嚴格對齊Sheets6欄順序）
+def col_val(row, idx):
+    return str(row[idx]).strip() if len(row) > idx else ""
+
 def get_chat_ws(sh):
     ws = get_ws_ci(sh, "chat_logs")
     if not ws:
@@ -156,34 +160,29 @@ def load_cloud_projects():
         "advisor": {"id": "advisor", "name": "💬 Consultant", "mode": "consultant", "persona": "", "msgs": []},
         "ocr": {"id": "ocr", "name": "🖼️ Image to Txt", "mode": "ocr", "persona": "", "msgs": []}
     }
-    try:
-        sh = get_sheet()
-        ws = get_chat_ws(sh)
-        rows = ws.get_all_values()
-        for r in rows[1:]:
-            if len(r) < 5:
-                continue
-            pid = str(r[0]).strip()
-            pname = str(r[1]).strip() or pid
-            persona = str(r[2]).strip()
-            role = str(r[3]).strip()
-            msg_txt = str(r[4])
-            if not pid or pid == "record":
-                continue
-            if pid not in projs:
-                mode = "ocr" if pid == "ocr" else "consultant"
-                projs[pid] = {"id": pid, "name": pname, "mode": mode, "persona": persona, "msgs": []}
-            else:
-                if pname and pid not in ("advisor", "ocr"):
-                    projs[pid]["name"] = pname
-                if persona:
-                    projs[pid]["persona"] = persona
-            if msg_txt and msg_txt not in ("created", "已建立專案") and role in ("u", "b"):
-                projs[pid]["msgs"].append({"role": role, "text": msg_txt})
-        for pid in projs:
-            projs[pid]["msgs"] = projs[pid]["msgs"][-30:]
-    except Exception:
-        pass
+    sh = get_sheet()
+    ws = get_chat_ws(sh)
+    rows = ws.get_all_values()
+    for r in rows[1:]:
+        pid = col_val(r, 0)
+        pname = col_val(r, 1) or pid
+        persona = col_val(r, 2)
+        role = col_val(r, 3)
+        msg_txt = col_val(r, 4)
+        if not pid or pid == "record":
+            continue
+        if pid not in projs:
+            mode = "ocr" if pid == "ocr" else "consultant"
+            projs[pid] = {"id": pid, "name": pname, "mode": mode, "persona": persona, "msgs": []}
+        else:
+            if pname and pid not in ("advisor", "ocr"):
+                projs[pid]["name"] = pname
+            if persona:
+                projs[pid]["persona"] = persona
+        if msg_txt and msg_txt not in ("created", "已建立專案") and role in ("u", "b"):
+            projs[pid]["msgs"].append({"role": role, "text": msg_txt})
+    for pid in projs:
+        projs[pid]["msgs"] = projs[pid]["msgs"][-30:]
     return projs
 
 def rename_cloud_project(pid, new_name):
@@ -193,7 +192,7 @@ def rename_cloud_project(pid, new_name):
     ws = get_chat_ws(sh)
     rows = ws.get_all_values()
     for idx, r in enumerate(rows[1:], start=2):
-        if len(r) > 0 and str(r[0]).strip() == pid:
+        if col_val(r, 0) == pid:
             ws.update_cell(idx, 2, new_name)
 
 def delete_cloud_project(pid):
@@ -202,7 +201,7 @@ def delete_cloud_project(pid):
     sh = get_sheet()
     ws = get_chat_ws(sh)
     rows = ws.get_all_values()
-    to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 0 and str(r[0]).strip() == pid]
+    to_del = [idx for idx, r in enumerate(rows[1:], start=2) if col_val(r, 0) == pid]
     for idx in reversed(to_del):
         ws.delete_rows(idx)
 
@@ -213,16 +212,15 @@ def build_sheets_context(sh):
     month_str = hk_now.strftime("%Y-%m")
     ws_in = get_ws_ci(sh, "intake")
     if ws_in:
-        today_items = [f"{r[2]}({r[6]}kcal)" for r in ws_in.get_all_values()[1:] if len(r) > 6 and today_str in str(r[0])]
+        today_items = [f"{col_val(r, 2)}({col_val(r, 6)}kcal)" for r in ws_in.get_all_values()[1:] if today_str in col_val(r, 0)]
         if today_items:
             lines.append("今日飲食：" + "、".join(today_items))
     ws_ac = get_ws_ci(sh, "accounting")
     if ws_ac:
-        m_total = sum(safe_float(r[3]) for r in ws_ac.get_all_values()[1:] if len(r) > 3 and month_str in str(r[0]))
+        m_total = sum(safe_float(col_val(r, 3)) for r in ws_ac.get_all_values()[1:] if month_str in col_val(r, 0))
         lines.append(f"本月累計消費：${m_total:g}")
     return "\n".join(lines)
 # === [PART 3/9] END ===
-
 
 
 
