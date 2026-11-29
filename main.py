@@ -380,9 +380,8 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 # === [PART 4/9] END ===
 
 
-
 # === [PART 5/9] START ===
-# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（Record對話不寫入chat_logs、有講入庫/出庫先寫入並自動累計剩餘）
+# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（對齊intake表7欄結構含份量、Record不入chat_logs、嚴格出入庫）
 PENDING_RECORDS = {}
 
 def get_inventory_balances(sh):
@@ -394,10 +393,10 @@ def get_inventory_balances(sh):
     for r in rows[1:]:
         if len(r) < 3:
             continue
-        item = str(r).strip()
+        item = str(r[1]).strip()
         if not item:
             continue
-        qty = safe_float(r)
+        qty = safe_float(r[2])
         balances[item] = round(balances.get(item, 0.0) + qty, 2)
     return balances
 
@@ -418,17 +417,22 @@ def commit_pending_to_sheets(sh, data, hk_now):
 
     intakes = data.get("intake") or []
     if intakes:
-        ws = get_ws_ci(sh, "intake") or sh.add_worksheet(title="intake", rows=1000, cols=8)
+        ws = get_ws_ci(sh, "intake") or sh.add_worksheet(title="intake", rows=1000, cols=7)
         for it in intakes:
+            p_val = safe_float(it.get("protein", 0))
+            fe_val = safe_float(it.get("iron", 0))
+            kcal_val = safe_float(it.get("kcal", 0))
+            portion = str(it.get("portion", "")).strip()
+            if not portion and safe_float(it.get("water", 0)) > 0:
+                portion = f"{safe_float(it.get('water', 0)):g}ml"
             ws.append_row([
                 date_str,
                 time_str,
                 it.get("item", ""),
-                safe_float(it.get("protein", 0)),
-                safe_float(it.get("iron", 0)),
-                safe_float(it.get("water", 0)),
-                safe_float(it.get("kcal", 0)),
-                it.get("note", "")
+                portion,
+                f"{p_val:g}g",
+                f"{fe_val:g}mg",
+                f"{kcal_val:g}kcal"
             ], value_input_option="USER_ENTERED")
         saved_notes.append(f"飲食/飲水 {len(intakes)} 筆")
 
@@ -519,20 +523,20 @@ def process_message(user_id, text, imgs, proj):
     prompt = (
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
         "{\n"
-        '  "intake": [{"item": "食物/飲品名", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字, "note": ""}],\n'
+        '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
         '  "accounting": [{"category": "餐飲/交通/購物/日用品/其他", "item": "消費項目", "amount": 港幣金額數字, "note": ""}],\n'
         '  "weight": [{"kg": 體重公斤數字, "note": ""}],\n'
         '  "inventory": [{"item": "物品名稱", "delta": 變動數量數字}]\n'
         "}\n"
         "【嚴格規則】\n"
         "1. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
-        "2. 喝水（如「飲水 500ml」）只記在 intake 的 water 欄位，其餘欄位為 0。\n"
+        "2. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
         "3. 若無該類別紀錄，回傳空陣列 []。"
     )
 
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
     for img_b64 in (imgs or []):
-        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
@@ -551,7 +555,8 @@ def process_message(user_id, text, imgs, proj):
     PENDING_RECORDS[user_id] = parsed
     preview = ["📋 預覽確認（按「✅ Confirm」正式入表）："]
     for it in parsed.get("intake") or []:
-        preview.append(f"• 🍽️ 飲食：{it.get('item')}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
+        p_txt = f" ({it.get('portion')})" if it.get("portion") else ""
+        preview.append(f"• 🍽️ 飲食：{it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
     for ex in parsed.get("accounting") or []:
         preview.append(f"• 💸 消費：[{ex.get('category')}] {ex.get('item')} — ${safe_float(ex.get('amount')):g}")
     for w in parsed.get("weight") or []:
