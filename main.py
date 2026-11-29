@@ -1079,7 +1079,8 @@ def build_genie_png():
     segs = []
     for i in range(10):
         p1, p2 = pts[i], pts[(i + 1) % 10]
-        segs.append((p1, p1, p2, p2))
+        segs.append((p1[0], p1[1], p2[0], p2[1]))
+
 
     rays = []
     for k in range(5):
