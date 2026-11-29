@@ -385,10 +385,8 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     return rep
 # === [PART 4/9] END ===
 
-
-
-# === [PART 5/9] START ===
-# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（100%對齊intake 7欄、accounting 7欄、medical record 4欄、Inventory 4欄）
+# === [PART 5A/9] START ===
+# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（A段：庫存餘數計算與寫入五大分頁，直接回報實際寫入的分頁名稱）
 PENDING_RECORDS = {}
 
 def get_inventory_balances(sh):
@@ -400,10 +398,10 @@ def get_inventory_balances(sh):
     for r in rows[1:]:
         if len(r) < 3:
             continue
-        item = str(r[1]).strip()
+        item = str(r).strip()
         if not item:
             continue
-        qty = safe_float(r[2])
+        qty = safe_float(r)
         balances[item] = round(balances.get(item, 0.0) + qty, 2)
     return balances
 
@@ -420,6 +418,7 @@ def handle_inventory_query(sh):
 def commit_pending_to_sheets(sh, data, hk_now):
     date_str = hk_now.strftime("%Y-%m-%d")
     time_str = hk_now.strftime("%H:%M")
+    default_period = "晚" if hk_now.hour >= 17 else "早"
     saved_notes = []
 
     intakes = data.get("intake") or []
@@ -433,15 +432,10 @@ def commit_pending_to_sheets(sh, data, hk_now):
             if not portion and safe_float(it.get("water", 0)) > 0:
                 portion = f"{safe_float(it.get('water', 0)):g}ml"
             ws.append_row([
-                date_str,
-                time_str,
-                it.get("item", ""),
-                portion,
-                f"{p_val:g}g",
-                f"{fe_val:g}mg",
-                f"{kcal_val:g}kcal"
+                date_str, time_str, it.get("item", ""), portion,
+                f"{p_val:g}g", f"{fe_val:g}mg", f"{kcal_val:g}kcal"
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"飲食/飲水 {len(intakes)} 筆")
+        saved_notes.append(f"intake {len(intakes)} 筆")
 
     expenses = data.get("accounting") or []
     if expenses:
@@ -457,27 +451,31 @@ def commit_pending_to_sheets(sh, data, hk_now):
             elif unit_p <= 0 and tot_p > 0:
                 unit_p = round(tot_p / qty, 2)
             ws.append_row([
-                date_str,
-                ex.get("category", "其他"),
-                ex.get("item", ""),
-                qty,
-                unit_p,
-                tot_p,
-                ex.get("payment", "")
+                date_str, ex.get("category", "其他"), ex.get("item", ""),
+                qty, unit_p, tot_p, ex.get("payment", "")
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"消費 {len(expenses)} 筆")
+        saved_notes.append(f"accounting {len(expenses)} 筆")
 
     meds = data.get("medical") or []
     if meds:
         ws = get_ws_ci(sh, "medical record") or sh.add_worksheet(title="medical record", rows=1000, cols=4)
         for m in meds:
             ws.append_row([
-                date_str,
-                m.get("category", "Body Measurement"),
-                m.get("item", ""),
-                str(m.get("value", "")).strip()
+                date_str, m.get("category", "Body Measurement"),
+                m.get("item", ""), str(m.get("value", "")).strip()
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"健康指標 {len(meds)} 筆")
+        saved_notes.append(f"medical record {len(meds)} 筆")
+
+    skincares = data.get("skincare") or []
+    if skincares:
+        ws = get_ws_ci(sh, "skin care") or sh.add_worksheet(title="skin care", rows=1000, cols=5)
+        for sc in skincares:
+            period = str(sc.get("period", "")).strip() or default_period
+            ws.append_row([
+                date_str, period, str(sc.get("products", "")).strip(),
+                str(sc.get("device_mode", "")).strip(), str(sc.get("condition", "")).strip()
+            ], value_input_option="USER_ENTERED")
+        saved_notes.append(f"skin care {len(skincares)} 筆")
 
     inv_moves = data.get("inventory") or []
     if inv_moves:
@@ -496,16 +494,15 @@ def commit_pending_to_sheets(sh, data, hk_now):
                 continue
             new_rem = round(cur_bal.get(item_name, 0.0) + delta, 2)
             cur_bal[item_name] = new_rem
-            ws.append_row([
-                date_str,
-                item_name,
-                delta,
-                new_rem
-            ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"出入庫 {len(inv_moves)} 筆")
+            ws.append_row([date_str, item_name, delta, new_rem], value_input_option="USER_ENTERED")
+        saved_notes.append(f"Inventory {len(inv_moves)} 筆")
 
     return "、".join(saved_notes) if saved_notes else "0 筆有效資料"
+# === [PART 5A/9] END ===
 
+
+# === [PART 5B/9] START ===
+# 【功能備註】Record 記帳與嚴格出入庫流水帳引擎（B段：五大分頁AI結構化解析與預覽確認邏輯，Record對話不寫入chat_logs）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -540,19 +537,21 @@ def process_message(user_id, text, imgs, proj):
         return handle_inventory_query(sh)
 
     prompt = (
-        "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/體檢圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
+        "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
         "{\n"
         '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
         '  "accounting": [{"category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
         '  "medical": [{"category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
+        '  "skincare": [{"period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
         '  "inventory": [{"item": "物品名稱", "delta": 變動數量數字}]\n'
         "}\n"
         "【嚴格規則】\n"
         "1. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他。\n"
         "2. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
-        "3. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
-        "4. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
-        "5. 若無該類別紀錄，回傳空陣列 []。"
+        "3. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
+        "4. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
+        "5. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
+        "6. 若無該類別紀錄，回傳空陣列 []。"
     )
 
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
@@ -569,23 +568,29 @@ def process_message(user_id, text, imgs, proj):
     except Exception:
         return "⚠️ 無法解析紀錄內容，請嘗試用更簡潔的文字再輸入一次。"
 
-    has_any = any(parsed.get(k) for k in ("intake", "accounting", "medical", "inventory"))
+    has_any = any(parsed.get(k) for k in ("intake", "accounting", "medical", "skincare", "inventory"))
     if not has_any:
-        return "🤔 未偵測到可入表的飲食、消費、身體指標或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
+        return "🤔 未偵測到可入表的飲食、消費、身體指標、護膚或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
 
     PENDING_RECORDS[user_id] = parsed
     preview = ["📋 預覽確認（按「✅ Confirm」正式入表）："]
     for it in parsed.get("intake") or []:
         p_txt = f" ({it.get('portion')})" if it.get("portion") else ""
-        preview.append(f"• 🍽️ 飲食：{it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
+        preview.append(f"• 🍽️ [intake] {it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
     for ex in parsed.get("accounting") or []:
         qty = safe_float(ex.get("qty", 1), 1.0)
         up = safe_float(ex.get("unit_price", 0))
         tot = safe_float(ex.get("total", 0)) or round(qty * up, 2)
         pay = f" [{ex.get('payment')}]" if ex.get("payment") else ""
-        preview.append(f"• 💸 消費：[{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
+        preview.append(f"• 💸 [accounting] [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
     for m in parsed.get("medical") or []:
-        preview.append(f"• 🩺 身體指標：[{m.get('category')}] {m.get('item')} — {m.get('value')}")
+        preview.append(f"• 🩺 [medical record] [{m.get('category')}] {m.get('item')} — {m.get('value')}")
+    for sc in parsed.get("skincare") or []:
+        per = sc.get("period") or ("晚" if hk_now.hour >= 17 else "早")
+        prod = sc.get("products") or "（純膚況紀錄）"
+        dev = f" | 儀器：{sc.get('device_mode')}" if sc.get("device_mode") else ""
+        cond = f" | 膚況：{sc.get('condition')}" if sc.get("condition") else ""
+        preview.append(f"• ✨ [skin care]（{per}）{prod}{dev}{cond}")
     if parsed.get("inventory"):
         cur_bal = get_inventory_balances(sh)
         for mv in parsed.get("inventory"):
@@ -594,10 +599,11 @@ def process_message(user_id, text, imgs, proj):
             if iname and d != 0:
                 after = round(cur_bal.get(iname, 0.0) + d, 2)
                 sign = "+" if d > 0 else ""
-                preview.append(f"• 📦 出入庫：{iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
+                preview.append(f"• 📦 [Inventory] {iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
 
     return "\n".join(preview)
-# === [PART 5/9] END ===
+# === [PART 5B/9] END ===
+
 
 
 
