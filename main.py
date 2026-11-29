@@ -662,7 +662,7 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 # === [PART 6/9] END ===
 
 # === [PART 7/9] START ===
-# 【功能備註】前端核心載入、分頁渲染與對話氣泡引擎（確保歡迎訊息、快捷列與發送按鈕100%可用）
+# 【功能備註】前端核心引擎（獨立完整閉合script：載入雲端數據、渲染分頁、歡迎訊息、發送訊息與25秒超時保護）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
@@ -712,6 +712,62 @@ function compressImage(file, maxDim = 1280, quality = 0.82){
     };
     reader.readAsDataURL(file);
   });
+}
+
+async function handleCam(inp){
+  if(!inp.files || !inp.files.length) return;
+  let b64 = await compressImage(inp.files[0]);
+  inp.value = "";
+  await sendPayload(document.getElementById("txt").value.trim(), [b64]);
+}
+
+async function quick(cmd){ await sendPayload(cmd, []); }
+
+async function sendMsg(){
+  let inp = document.getElementById("txt"), fileInp = document.getElementById("imgs");
+  let t = inp.value.trim(), files = Array.from(fileInp.files || []);
+  if(!t && !files.length) return;
+  let b64s = [];
+  for(let f of files) b64s.push(await compressImage(f));
+  fileInp.value = ""; updateImgBadge();
+  await sendPayload(t, b64s);
+}
+
+async function sendPayload(t, b64s){
+  if(isSending) return;
+  let p = getProj(curId);
+  if(!p) return;
+  if(!t && !b64s.length) return;
+  isSending = true;
+  document.getElementById("sendBtn").disabled = true;
+  document.getElementById("txt").value = "";
+  let uShow = t || ("📷 [已傳送 " + b64s.length + " 張圖片]");
+  addMsg(uShow, "u");
+  p.msgs = p.msgs || [];
+  p.msgs.push({role: "u", text: uShow});
+  let waitBubble = addMsg("⏳ 處理中...", "b");
+  let ctrl = new AbortController();
+  let timer = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    let r = await fetch("/api/chat", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      signal: ctrl.signal,
+      body: JSON.stringify({pin: pin, text: t, imgs: b64s, proj: {id: p.id, name: p.name, mode: p.mode, persona: p.persona}})
+    });
+    let d = await r.json();
+    let rep = d.reply || "⚠️ 無回應";
+    waitBubble.innerText = rep;
+    p.msgs.push({role: "b", text: rep});
+  } catch(e) {
+    waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 25 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
+  } finally {
+    clearTimeout(timer);
+    isSending = false;
+    document.getElementById("sendBtn").disabled = false;
+    let c = document.getElementById("chat");
+    c.scrollTop = c.scrollHeight;
+  }
 }
 
 async function loadAll(keepCur = false){
@@ -822,76 +878,24 @@ function copyLastBotMsg(){
   let lastTxt = bots[bots.length - 1].text;
   navigator.clipboard.writeText(lastTxt).then(() => alert("✅ 已複製最新文字結果！")).catch(() => prompt("請手動複製：", lastTxt));
 }
+
+loadAll(false);
+</script>
 """
 # === [PART 7/9] END ===
 
 
 
 
+
 # === [PART 8A/9] START ===
-# 【功能備註】前端訊息發送與互動邏輯（A段：圖片壓縮發送、25秒防卡死超時保護，並於PART 8C結尾統一啟動loadAll）
-HTML_JS_2 = """
-async function handleCam(inp){
-  if(!inp.files || !inp.files.length) return;
-  let b64 = await compressImage(inp.files[0]);
-  inp.value = "";
-  await sendPayload(document.getElementById("txt").value.trim(), [b64]);
-}
-
-async function quick(cmd){ await sendPayload(cmd, []); }
-
-async function sendMsg(){
-  let inp = document.getElementById("txt"), fileInp = document.getElementById("imgs");
-  let t = inp.value.trim(), files = Array.from(fileInp.files || []);
-  if(!t && !files.length) return;
-  let b64s = [];
-  for(let f of files) b64s.push(await compressImage(f));
-  fileInp.value = ""; updateImgBadge();
-  await sendPayload(t, b64s);
-}
-
-async function sendPayload(t, b64s){
-  if(isSending) return;
-  let p = getProj(curId);
-  if(!p) return;
-  if(!t && !b64s.length) return;
-
-  isSending = true;
-  document.getElementById("sendBtn").disabled = true;
-  document.getElementById("txt").value = "";
-
-  let uShow = t || ("📷 [已傳送 " + b64s.length + " 張圖片]");
-  addMsg(uShow, "u");
-  p.msgs = p.msgs || [];
-  p.msgs.push({role: "u", text: uShow});
-  let waitBubble = addMsg("⏳ 處理中...", "b");
-
-  let ctrl = new AbortController();
-  let timer = setTimeout(() => ctrl.abort(), 25000);
-
-  try {
-    let r = await fetch("/api/chat", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      signal: ctrl.signal,
-      body: JSON.stringify({pin: pin, text: t, imgs: b64s, proj: {id: p.id, name: p.name, mode: p.mode, persona: p.persona}})
-    });
-    let d = await r.json();
-    let rep = d.reply || "⚠️ 無回應";
-    waitBubble.innerText = rep;
-    p.msgs.push({role: "b", text: rep});
-  } catch(e) {
-    waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 25 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
-  } finally {
-    clearTimeout(timer);
-    isSending = false;
-    document.getElementById("sendBtn").disabled = false;
-    let c = document.getElementById("chat");
-    c.scrollTop = c.scrollHeight;
-  }
-}
+# 【功能備註】前端專案總管第二獨立script區塊（即使有任何異常也絕不影響PART 7核心對話與發送功能）
+HTML_JS_2 = """<script>
+window.onerror = function(msg, url, line){
+  let c = document.getElementById("chat");
+  if(c) c.innerHTML += "<div class='msg b'>⚠️ 專案管理模組提示 (第 " + line + " 行)：" + msg + "</div>";
+};
 # === [PART 8A/9] END ===
-
 
 
 
@@ -975,8 +979,9 @@ async function createNewProject(){
 }
 # === [PART 8B/9] END ===
 
+
 # === [PART 8C/9] START ===
-# 【功能備註】前端專案總管與互動邏輯（C段：套用深色.p-item卡片渲染管理彈窗、閉合HTML與啟動loadAll）
+# 【功能備註】前端專案總管與互動邏輯（C段：套用深色.p-item卡片渲染管理彈窗、閉合HTML與拼合HTML_APP）
 function closeModal(){
   document.getElementById("projModal").style.display = "none";
 }
@@ -1041,13 +1046,12 @@ function openProjectManager(){
   }
   m.style.display = "flex";
 }
-
-setTimeout(() => { loadAll(false); }, 50);
 </script></body></html>
 """
 
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
 # === [PART 8C/9] END ===
+
 
 
 
