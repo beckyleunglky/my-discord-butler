@@ -123,7 +123,7 @@ def get_daily_targets(sh):
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
 
-# === [PART 2/9] START ===
+
 # === [PART 2/9] START ===
 # 【功能備註】實時向 Google 查詢當前可用模型清單，永遠自動抓取最新可用型號，絕不寫死過期型號
 _CACHED_MODELS = []
@@ -146,7 +146,7 @@ def get_model_candidates():
             continue
         name = (getattr(m, "name", "") or "").replace("models/", "")
         low = name.lower()
-        if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer")):
+        if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer", "thinking", "deep-research")):
             continue
         if "flash" in low and "lite" not in low:
             flash_list.append(name)
@@ -820,9 +820,18 @@ function copyLastBotMsg(){
 HTML_JS_2 = """
 function addMsg(t, cls){
   let c = document.getElementById("chat"), d = document.createElement("div");
-  d.className = "msg " + cls; d.innerText = t; c.appendChild(d); c.scrollTop = c.scrollHeight;
-  return d;
+  d.className = "msg " + cls;
+  let body = document.createElement("div");
+  body.innerText = t;
+  let tm = document.createElement("div");
+  tm.style.cssText = "font-size:10.5px;opacity:0.65;text-align:right;margin-top:4px";
+  tm.innerText = new Date().toTimeString().slice(0, 5);
+  d.appendChild(body); d.appendChild(tm);
+  c.appendChild(d); c.scrollTop = c.scrollHeight;
+  return body;
 }
+
+
 
 async function quick(cmd){ await sendPayload(cmd, []); }
 
