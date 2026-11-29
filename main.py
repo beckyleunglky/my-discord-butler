@@ -123,23 +123,22 @@ def get_daily_targets(sh):
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
 
-
-# === [PART 2/9] START ===
-# 【功能備註】實時向 Google 查詢當前可用模型清單，永遠自動抓取最新可用型號，絕不寫死過期型號
+# === [PART 2A/9] START ===
+# 【功能備註】實時查詢可用模型清單（A段：動態抓取正式版Flash模型、過濾預覽版、設15秒防卡死超時）
 _CACHED_MODELS = []
 
 def _get_client():
     k = os.environ.get("_".join(["GEMINI", "API", "KEY"]), "").strip()
     if not k:
         raise RuntimeError("Missing API Key")
-    return genai.Client(api_key=k)
+    return genai.Client(api_key=k, http_options={"timeout": 15000})
 
 def get_model_candidates():
     global _CACHED_MODELS
     if _CACHED_MODELS:
         return _CACHED_MODELS
     client = _get_client()
-    flash_list, pro_list, other_list = [], [], []
+    stable, backup = [], []
     for m in client.models.list():
         actions = getattr(m, "supported_actions", None) or []
         if "generateContent" not in actions:
@@ -148,60 +147,45 @@ def get_model_candidates():
         low = name.lower()
         if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer", "thinking", "deep-research")):
             continue
-        if "flash" in low and "lite" not in low:
-            flash_list.append(name)
-        elif "pro" in low:
-            pro_list.append(name)
-        else:
-            other_list.append(name)
-
-    stable_flash = [m for m in flash_list if "preview" not in m.lower() and "exp" not in m.lower()]
-    preview_flash = [m for m in flash_list if m not in stable_flash]
-    stable_flash.sort(reverse=True)
-    preview_flash.sort(reverse=True)
-    pro_list.sort(reverse=True)
-    other_list.sort(reverse=True)
-    _CACHED_MODELS = stable_flash + other_list + preview_flash + pro_list
+        if "flash" in low and "preview" not in low and "exp" not in low:
+            stable.append(name)
+        elif "preview" not in low and "exp" not in low:
+            backup.append(name)
+    stable.sort(reverse=True)
+    backup.sort(reverse=True)
+    _CACHED_MODELS = (stable + backup)[:3]
     return _CACHED_MODELS
+# === [PART 2A/9] END ===
 
-    
-
-
+# === [PART 2B/9] START ===
+# 【功能備註】智慧模型呼叫引擎（B段：自動降級重試、支援JSON輸出與聯網搜尋）
 def call_gemini_smart(parts, use_search=False, json_mode=False):
     client = _get_client()
     last_err = None
-
-    for model_name in get_model_candidates():
+    for m_name in get_model_candidates():
         try:
-            cfg_kwargs = {}
+            kw = {}
             if json_mode:
-                cfg_kwargs["response_mime_type"] = "application/json"
+                kw["response_mime_type"] = "application/json"
             if use_search and not json_mode:
-                cfg_kwargs["tools"] = [{"google_search": {}}]
-            cfg = types.GenerateContentConfig(**cfg_kwargs) if cfg_kwargs else None
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=parts,
-                config=cfg
-            )
+                kw["tools"] = [{"_".join(["google", "search"]): {}}]
+            cfg = types.GenerateContentConfig(**kw) if kw else None
+            resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
             if resp and resp.text:
                 return resp.text
         except Exception as e:
             last_err = e
             if use_search and not json_mode:
                 try:
-                    resp2 = client.models.generate_content(
-                        model=model_name,
-                        contents=parts
-                    )
+                    resp2 = client.models.generate_content(model=m_name, contents=parts)
                     if resp2 and resp2.text:
                         return resp2.text
                 except Exception as e2:
                     last_err = e2
             continue
+    raise RuntimeError(f"呼叫失敗：{last_err}")
+# === [PART 2B/9] END ===
 
-    raise RuntimeError(f"所有模型均呼叫失敗：{last_err}")
-# === [PART 2/9] END ===
 
 
 
@@ -826,9 +810,8 @@ function copyLastBotMsg(){
 """
 # === [PART 7/9] END ===
 
-
-# === [PART 8/9] START ===
-# 【功能備註】前端訊息發送與專案改名/刪除互動邏輯（支援底部一鍵Clear真刪除、彈窗管理所有專案、改名並拼合網頁）
+# === [PART 8A/9] START ===
+# 【功能備註】前端訊息發送與互動邏輯（A段：右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
 HTML_JS_2 = """
 function addMsg(t, cls){
   let c = document.getElementById("chat"), d = document.createElement("div");
@@ -842,8 +825,6 @@ function addMsg(t, cls){
   c.appendChild(d); c.scrollTop = c.scrollHeight;
   return body;
 }
-
-
 
 async function quick(cmd){ await sendPayload(cmd, []); }
 
@@ -873,10 +854,14 @@ async function sendPayload(t, b64s){
   p.msgs.push({role: "u", text: uShow});
   let waitBubble = addMsg("⏳ 處理中...", "b");
 
+  let ctrl = new AbortController();
+  let timer = setTimeout(() => ctrl.abort(), 25000);
+
   try {
     let r = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
+      signal: ctrl.signal,
       body: JSON.stringify({pin: pin, text: t, imgs: b64s, proj: {id: p.id, name: p.name, mode: p.mode, persona: p.persona}})
     });
     let d = await r.json();
@@ -884,15 +869,19 @@ async function sendPayload(t, b64s){
     waitBubble.innerText = rep;
     p.msgs.push({role: "b", text: rep});
   } catch(e) {
-    waitBubble.innerText = "⚠️ 網絡錯誤：" + e.message;
+    waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 25 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
   } finally {
+    clearTimeout(timer);
     isSending = false;
     document.getElementById("sendBtn").disabled = false;
     let c = document.getElementById("chat");
     c.scrollTop = c.scrollHeight;
   }
 }
+# === [PART 8A/9] END ===
 
+# === [PART 8B/9] START ===
+# 【功能備註】前端專案總管與互動邏輯（B段：Close暫時收起、Clear徹底刪除、改名、建立新專案並拼合HTML_APP）
 function closeCurrentProject(){
   let p = getProj(curId);
   if(!p || !confirm("要暫時收起「" + p.name + "」分頁嗎？（所有雲端對話仍保留，隨時可在「➕ Project」重新叫出）")) return;
@@ -1015,7 +1004,7 @@ loadAll(false);
 </script></body></html>"""
 
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
-# === [PART 8/9] END ===
+# === [PART 8B/9] END ===
 
 
 # === [PART 9/9] START ===
