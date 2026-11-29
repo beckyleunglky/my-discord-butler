@@ -154,11 +154,17 @@ def get_model_candidates():
             pro_list.append(name)
         else:
             other_list.append(name)
-    flash_list.sort(reverse=True)
+
+    stable_flash = [m for m in flash_list if "preview" not in m.lower() and "exp" not in m.lower()]
+    preview_flash = [m for m in flash_list if m not in stable_flash]
+    stable_flash.sort(reverse=True)
+    preview_flash.sort(reverse=True)
     pro_list.sort(reverse=True)
     other_list.sort(reverse=True)
-    _CACHED_MODELS = flash_list + pro_list + other_list
+    _CACHED_MODELS = stable_flash + other_list + preview_flash + pro_list
     return _CACHED_MODELS
+
+    
 
 
 def call_gemini_smart(parts, use_search=False, json_mode=False):
