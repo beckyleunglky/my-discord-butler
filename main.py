@@ -788,9 +788,48 @@ async function sendPayload(t, b64s){
 
 
 
+
 # === [PART 7B/9] START ===
-# 【功能備註】前端核心引擎（B段：雲端數據同步、分頁渲染、歡迎訊息與快捷鍵列，並拼合HTML_JS_1）
+# 【功能備註】前端核心引擎（B段：雲端數據同步、分頁渲染、內建Close/Clear Project雙掣確保100%可用，並拼合HTML_JS_1）
 HTML_JS_1B = """
+async function closeCurrentProject(){
+  let p = getProj(curId);
+  if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
+  if(!closedTabs.includes(p.id)){
+    closedTabs.push(p.id);
+    localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+  }
+  curId = "record";
+  renderTabs(); renderChat();
+}
+
+async function clearCurrentProject(){
+  let p = getProj(curId);
+  if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
+  let ok = true;
+  try { ok = confirm("⚠️ 確定要徹底刪除專案「" + p.name + "」及其所有雲端對話紀錄嗎？此操作無法還原！"); } catch(e) { ok = true; }
+  if(!ok) return;
+  let bar = document.getElementById("chips");
+  if(bar) bar.innerHTML = "<button class='chip'>⏳ 正在刪除專案...</button>";
+  try {
+    let r = await fetch("/api/delete_proj", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, id: p.id})
+    });
+    let d = await r.json();
+    if(!r.ok || !d.ok) throw new Error(d.error || "刪除失敗");
+    closedTabs = closedTabs.filter(x => x !== p.id);
+    localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+    delete projects[p.id];
+    curId = "record";
+    renderTabs(); renderChat();
+  } catch(e) {
+    alert("❌ 刪除失敗：" + e.message);
+    renderChat();
+  }
+}
+
 async function loadAll(keepCur = false){
   let chatBox = document.getElementById("chat");
   if(chatBox) chatBox.innerHTML = "<div class='msg b'>⏳ 正在向伺服器請求雲端數據...</div>";
@@ -885,8 +924,8 @@ function renderChat(){
     bar.appendChild(makeChip("💰 理財分析", () => quick("幫我分析下今個月洗費狀況"), ""));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   } else {
-    bar.appendChild(makeChip("📁 Close Project", () => { if(typeof closeCurrentProject === "function") closeCurrentProject(); }, ""));
-    bar.appendChild(makeChip("🗑️ Clear Project", () => { if(typeof clearCurrentProject === "function") clearCurrentProject(); }, "danger"));
+    bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, ""));
+    bar.appendChild(makeChip("🗑️ Clear Project", clearCurrentProject, "danger"));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   }
 }
