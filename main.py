@@ -94,7 +94,6 @@ def get_daily_targets(sh):
 # === [PART 1/9] END ===
 
 
-
 # === [PART 2/9] START ===
 def get_model_candidates():
     custom = os.environ.get("GEMINI_MODEL", "").strip()
@@ -594,7 +593,6 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 
 
 
-
 # === [PART 7/9] START ===
 # 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（第一行3固定標籤滿版、第二行固定+Project與自訂專案、自訂專案配Close與Clear雙掣）
 HTML_JS_1 = """<script>
@@ -638,7 +636,7 @@ function compressImage(file, maxDim = 1280, quality = 0.82){
 
 async function handleCam(inp){
   if(!inp.files || !inp.files.length) return;
-  let b64 = await compressImage(inp.files);
+  let b64 = await compressImage(inp.files[0]);
   inp.value = "";
   await sendPayload(document.getElementById("txt").value.trim(), [b64]);
 }
@@ -647,8 +645,8 @@ async function loadAll(keepCur = false){
   try {
     let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin || ""));
     if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
-    if(!r.ok) throw new Error("HTTP " + r.status);
     let d = await r.json();
+    if(!r.ok) throw new Error(d.error || ("HTTP " + r.status));
     projects = d.projects || {};
     if(!keepCur || !getProj(curId)) curId = "record";
     renderTabs(); renderChat();
