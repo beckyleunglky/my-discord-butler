@@ -880,131 +880,158 @@ async function sendPayload(t, b64s){
 }
 # === [PART 8A/9] END ===
 
-# === [PART 8B/9] START ===
-# 【功能備註】前端專案總管與互動邏輯（B段：Close暫時收起、Clear徹底刪除、改名、建立新專案並拼合HTML_APP）
+# === [PART 8B-1/9] START ===
+# 【功能備註】前端專案總管與互動邏輯（B1段：Close暫時收起、Clear徹底刪除、改名、建立新專案，精準對齊PART 9路由）
 function closeCurrentProject(){
   let p = getProj(curId);
-  if(!p || !confirm("要暫時收起「" + p.name + "」分頁嗎？（所有雲端對話仍保留，隨時可在「➕ Project」重新叫出）")) return;
-  if(!closedTabs.includes(curId)) closedTabs.push(curId);
-  localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+  if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
+  if(!closedTabs.includes(p.id)){
+    closedTabs.push(p.id);
+    localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+  }
   curId = "record";
   renderTabs(); renderChat();
 }
 
 async function clearCurrentProject(){
   let p = getProj(curId);
-  if(!p) return;
-  await deleteProject(p);
+  if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
+  if(!confirm("⚠️ 確定要徹底刪除專案「" + p.name + "」及其所有雲端對話紀錄嗎？此操作無法還原！")) return;
+  try {
+    let r = await fetch("/api/delete_proj", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, id: p.id})
+    });
+    let d = await r.json();
+    if(!r.ok || !d.ok) throw new Error(d.error || "刪除失敗");
+    closedTabs = closedTabs.filter(x => x !== p.id);
+    localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+    delete projects[p.id];
+    curId = "record";
+    renderTabs(); renderChat();
+  } catch(e) {
+    alert("❌ 刪除失敗：" + e.message);
+  }
 }
 
-function closeModal(){ document.getElementById("projModal").style.display = "none"; }
+async function renameProject(pid, oldName){
+  let newName = prompt("請輸入新的專案名稱：", oldName);
+  if(!newName || !newName.trim() || newName.trim() === oldName) return;
+  try {
+    let r = await fetch("/api/rename_proj", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, id: pid, name: newName.trim()})
+    });
+    let d = await r.json();
+    if(!r.ok || !d.ok) throw new Error(d.error || "改名失敗");
+    if(projects[pid]) projects[pid].name = newName.trim();
+    renderTabs();
+    if(curId === pid) renderChat();
+    openProjectManager();
+  } catch(e) {
+    alert("❌ 改名失敗：" + e.message);
+  }
+}
+
+async function createNewProject(){
+  let name = prompt("請輸入新專案名稱：");
+  if(!name || !name.trim()) return;
+  let persona = prompt("請輸入專屬角色設定或指令（可留空）：") || "";
+  let newProj = {id: "proj_" + Date.now(), name: name.trim(), mode: "custom", persona: persona.trim(), msgs: []};
+  try {
+    let r = await fetch("/api/new_proj", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, proj: newProj})
+    });
+    let d = await r.json();
+    if(!r.ok || !d.ok) throw new Error(d.error || "建立失敗");
+    projects[newProj.id] = newProj;
+    closedTabs = closedTabs.filter(x => x !== newProj.id);
+    localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+    curId = newProj.id;
+    closeModal(); renderTabs(); renderChat();
+  } catch(e) {
+    alert("❌ 建立失敗：" + e.message);
+  }
+}
+# === [PART 8B-1/9] END ===
+
+# === [PART 8B-2/9] START ===
+# 【功能備註】前端專案總管與互動邏輯（B2段：套用深色.p-item卡片渲染管理彈窗、閉合HTML與啟動loadAll）
+function closeModal(){
+  document.getElementById("projModal").style.display = "none";
+}
 
 function openProjectManager(){
+  let m = document.getElementById("projModal");
   let list = document.getElementById("projList");
   list.innerHTML = "";
+
   let newBtn = document.createElement("button");
   newBtn.className = "new-btn";
-  newBtn.innerText = "✨ 建立全新 Project";
+  newBtn.innerText = "➕ 建立新專案 (New Project)";
   newBtn.onclick = createNewProject;
   list.appendChild(newBtn);
 
-  let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id));
-  if(!customProjs.length){
+  let customs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id));
+  if(!customs.length){
     let empty = document.createElement("div");
-    empty.style.cssText = "color:#94a3b8;font-size:13px;text-align:center;padding:16px 0";
-    empty.innerText = "尚無自訂 Project，按上方按鈕即可建立！";
+    empty.style.cssText = "text-align:center;color:#94a3b8;font-size:13px;padding:12px 0";
+    empty.innerText = "目前尚未建立自訂專案";
     list.appendChild(empty);
   } else {
-    customProjs.forEach(p => {
-      let isClosed = closedTabs.includes(p.id);
-      let row = document.createElement("div");
-      row.className = "p-item";
+    customs.forEach(p => {
+      let item = document.createElement("div");
+      item.className = "p-item";
 
       let info = document.createElement("div");
       info.className = "p-info";
-      info.innerHTML = `<div class="p-title">${isClosed ? "📁" : "🟢"} ${p.name}</div><div class="p-sub">${isClosed ? "已收起" : "開啟中"}・${(p.msgs || []).length} 則紀錄${p.persona ? "・" + p.persona : ""}</div>`;
       info.onclick = () => {
         closedTabs = closedTabs.filter(x => x !== p.id);
         localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
-        curId = p.id;
-        closeModal(); renderTabs(); renderChat();
+        curId = p.id; closeModal(); renderTabs(); renderChat();
       };
+
+      let title = document.createElement("div");
+      title.className = "p-title";
+      title.innerText = p.name + (closedTabs.includes(p.id) ? "（已收起）" : "");
+
+      let sub = document.createElement("div");
+      sub.className = "p-sub";
+      sub.innerText = p.persona || "一般自訂對話專案";
+
+      info.appendChild(title); info.appendChild(sub);
 
       let acts = document.createElement("div");
       acts.className = "p-acts";
 
       let renBtn = document.createElement("button");
       renBtn.className = "p-btn";
-      renBtn.innerText = "✏️";
-      renBtn.title = "改名";
-      renBtn.onclick = () => renameProject(p);
+      renBtn.innerText = "改名";
+      renBtn.onclick = () => renameProject(p.id, p.name);
 
       let delBtn = document.createElement("button");
       delBtn.className = "p-btn del";
-      delBtn.innerText = "🗑️";
-      delBtn.title = "徹底刪除";
-      delBtn.onclick = () => deleteProject(p);
+      delBtn.innerText = "刪除";
+      delBtn.onclick = async () => { curId = p.id; await clearCurrentProject(); openProjectManager(); };
 
-      acts.appendChild(renBtn);
-      acts.appendChild(delBtn);
-      row.appendChild(info);
-      row.appendChild(acts);
-      list.appendChild(row);
+      acts.appendChild(renBtn); acts.appendChild(delBtn);
+      item.appendChild(info); item.appendChild(acts);
+      list.appendChild(item);
     });
   }
-  document.getElementById("projModal").style.display = "flex";
-}
-
-async function createNewProject(){
-  let name = prompt("請輸入新 Project 名稱（例如：爆旋陀螺）：");
-  if(!name || !name.trim()) return;
-  let persona = prompt("設定 AI 專屬角色或背景（可留空，例如：專業爆旋陀螺玩家）：") || "";
-  let pid = "proj_" + Date.now();
-  let newP = {id: pid, name: name.trim(), mode: "consultant", persona: persona.trim(), msgs: []};
-  projects[pid] = newP;
-  curId = pid;
-  closeModal(); renderTabs(); renderChat();
-  await fetch("/api/new_proj", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({pin: pin, proj: newP})
-  });
-}
-
-async function renameProject(p){
-  let newName = prompt("請輸入新的 Project 名稱：", p.name);
-  if(!newName || !newName.trim() || newName.trim() === p.name) return;
-  p.name = newName.trim();
-  renderTabs();
-  if(curId === p.id) renderChat();
-  if(document.getElementById("projModal").style.display === "flex") openProjectManager();
-  await fetch("/api/rename_proj", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({pin: pin, id: p.id, name: p.name})
-  });
-}
-
-async function deleteProject(p){
-  if(!confirm("⚠️ 確定要徹底清除並刪除「" + p.name + "」嗎？此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
-  delete projects[p.id];
-  closedTabs = closedTabs.filter(x => x !== p.id);
-  localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
-  if(curId === p.id) curId = "record";
-  renderTabs(); renderChat();
-  if(document.getElementById("projModal").style.display === "flex") openProjectManager();
-  await fetch("/api/delete_proj", {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({pin: pin, id: p.id})
-  });
+  m.style.display = "flex";
 }
 
 loadAll(false);
-</script></body></html>"""
+</script></body></html>
+"""
 
 HTML_APP = HTML_HEAD + HTML_JS_1 + HTML_JS_2
-# === [PART 8B/9] END ===
+# === [PART 8B-2/9] END ===
 
 
 # === [PART 9/9] START ===
