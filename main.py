@@ -1,14 +1,12 @@
 # === [PART 1/9] START ===
-# 【功能備註】基礎設定與 Google Sheets 連線引擎（同時支援環境變數JSON、Secret Files檔案、及拆開的Private Key變數）
+# 【功能備註】基礎設定與 GAS_WEBAPP_URL 試算表轉接引擎（直接透過 Google Apps Script 接口讀寫所有分頁）
 import os
 import re
-import glob
 import json
 import base64
 from datetime import datetime
 import pytz
-import gspread
-from google.oauth2.service_account import Credentials
+import requests
 from google import genai
 from google.genai import types
 from flask import Flask, request, jsonify
@@ -26,84 +24,80 @@ def safe_float(val, default=0.0):
     except Exception:
         return default
 
-def _find_service_account_info():
-    for k, v in os.environ.items():
-        val = str(v or "").strip()
-        if "private_key" in val and "client_email" in val:
-            for cand in (val, val.replace("\\n", "\n")):
-                try:
-                    return json.loads(cand)
-                except Exception:
-                    pass
+def _gas_call(payload):
+    url = os.environ.get("GAS_WEBAPP_URL", "").strip()
+    if not url:
+        raise RuntimeError("Missing GAS_WEBAPP_URL")
+    r = requests.post(url, json=payload, timeout=25)
+    r.raise_for_status()
+    try:
+        return r.json()
+    except Exception:
+        return {"ok": True, "raw": r.text}
 
-    search_paths = glob.glob("/etc/secrets/*") + glob.glob("*.json") + glob.glob("/app/*.json")
-    for p in search_paths:
-        if os.path.isfile(p):
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    txt = f.read()
-                if "private_key" in txt and "client_email" in txt:
-                    return json.loads(txt)
-            except Exception:
-                pass
+class GasWorksheet:
+    def __init__(self, title, rows=None):
+        self.title = title
+        self._rows = rows
 
-    pk = ""
-    ce = ""
-    for k, v in os.environ.items():
-        kl = k.lower()
-        val = str(v or "").strip()
-        if "private_key" in kl and "BEGIN PRIVATE KEY" in val:
-            pk = val.replace("\\n", "\n")
-        elif "client_email" in kl and "@" in val:
-            ce = val
-    if pk and ce:
-        return {
-            "type": "service_account",
-            "client_email": ce,
-            "private_key": pk,
-            "token_uri": "https://googleapis.com"
-        }
-    return None
+    def get_all_values(self):
+        if self._rows is not None:
+            return self._rows
+        res = _gas_call({"action": "read", "sheet": self.title})
+        if isinstance(res, list):
+            self._rows = res
+        elif isinstance(res, dict):
+            self._rows = res.get("rows") or res.get("data") or res.get("values") or []
+        else:
+            self._rows = []
+        return self._rows
+
+    def append_row(self, row, value_input_option="USER_ENTERED"):
+        _gas_call({"action": "append", "sheet": self.title, "row": row})
+        if self._rows is not None:
+            self._rows.append(row)
+
+    def update_cell(self, r_idx, c_idx, val):
+        _gas_call({"action": "update_cell", "sheet": self.title, "row": r_idx, "col": c_idx, "value": val})
+        if self._rows is not None and len(self._rows) >= r_idx:
+            while len(self._rows[r_idx - 1]) < c_idx:
+                self._rows[r_idx - 1].append("")
+            self._rows[r_idx - 1][c_idx - 1] = val
+
+    def delete_rows(self, r_idx):
+        _gas_call({"action": "delete_row", "sheet": self.title, "row": r_idx})
+        if self._rows is not None and len(self._rows) >= r_idx:
+            self._rows.pop(r_idx - 1)
+
+class GasSpreadsheet:
+    def __init__(self):
+        self._sheets = {}
+
+    def get_or_init(self, name):
+        key = name.strip().lower()
+        if key not in self._sheets:
+            self._sheets[key] = GasWorksheet(name)
+        return self._sheets[key]
+
+    def add_worksheet(self, title, rows=1000, cols=8):
+        _gas_call({"action": "create_sheet", "sheet": title})
+        ws = GasWorksheet(title, [])
+        self._sheets[title.strip().lower()] = ws
+        return ws
 
 def get_sheet():
-    info = _find_service_account_info()
-    if not info:
-        raise RuntimeError("在環境變數與 Secret Files 中皆找不到 Google 服務帳號憑證")
-
-    scopes = [
-        "https://googleapis.com",
-        "https://googleapis.com"
-    ]
-    creds = Credentials.from_service_account_info(info, scopes=scopes)
-    gc = gspread.authorize(creds)
-
-    sheet_id = os.environ.get("SHEET_ID", "").strip() or os.environ.get("SPREADSHEET_ID", "").strip()
-    if sheet_id:
-        return gc.open_by_key(sheet_id)
-
-    sheet_name = os.environ.get("SHEET_NAME", "").strip()
-    if sheet_name:
-        return gc.open(sheet_name)
-
-    files = gc.list_spreadsheet_files()
-    if files:
-        return gc.open_by_key(files["id"])
-    raise RuntimeError("服務帳號下找不到任何已共用的 Google 試算表")
+    return GasSpreadsheet()
 
 def get_ws_ci(sh, name):
-    target = name.strip().lower()
-    for ws in sh.worksheets():
-        if ws.title.strip().lower() == target:
-            return ws
-    return None
+    return sh.get_or_init(name)
 
 def get_daily_targets(sh):
     p_tgt = safe_float(os.environ.get("TARGET_PROTEIN", 100), 100.0)
     fe_tgt = safe_float(os.environ.get("TARGET_IRON", 18), 18.0)
     w_tgt = safe_float(os.environ.get("TARGET_WATER", 2000), 2000.0)
     kcal_tgt = safe_float(os.environ.get("TARGET_KCAL", 1600), 1600.0)
-    ws = get_ws_ci(sh, "targets") or get_ws_ci(sh, "settings")
-    if ws:
+    ws = get_ws_ci(sh, "targets")
+    try:
         for r in ws.get_all_values():
             if len(r) < 2:
                 continue
@@ -118,9 +112,10 @@ def get_daily_targets(sh):
                 w_tgt = v
             elif "kcal" in k or "cal" in k or "熱量" in k or "卡" in k:
                 kcal_tgt = v
+    except Exception:
+        pass
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
-
 
 
 # === [PART 2/9] START ===
