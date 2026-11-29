@@ -1,5 +1,5 @@
 # === [PART 1/9] START ===
-# 【功能備註】基礎設定與 Google Sheets 連線引擎（自動相容多組憑證環境變數、安全數字解析、每日營養目標讀取）
+# 【功能備註】基礎設定與 Google Sheets 連線引擎（自動掃描偵測任何名稱的Google憑證環境變數、安全數字解析）
 import os
 import re
 import json
@@ -26,25 +26,41 @@ def safe_float(val, default=0.0):
         return default
 
 def get_sheet():
-    raw_creds = ""
-    for env_key in ("GOOGLE_CREDENTIALS", "GOOGLE_CREDENTIALS_JSON", "GCP_CREDENTIALS", "SERVICE_ACCOUNT_JSON", "GSHEET_CREDENTIALS"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            raw_creds = val
-            break
-    if not raw_creds:
-        raise RuntimeError("Missing GOOGLE_CREDENTIALS（請檢查 Render 環境變數名稱）")
-    info = json.loads(raw_creds)
+    info = None
+    for k, v in os.environ.items():
+        val = str(v or "").strip()
+        if "private_key" in val and "client_email" in val:
+            try:
+                info = json.loads(val)
+                break
+            except Exception:
+                try:
+                    info = json.loads(val.replace("\\n", "\n"))
+                    break
+                except Exception:
+                    pass
+    if not info:
+        raise RuntimeError("在 Render 環境變數中找不到包含 private_key 的 Google 服務帳號 JSON")
+
     scopes = [
         "https://googleapis.com",
         "https://googleapis.com"
     ]
     creds = Credentials.from_service_account_info(info, scopes=scopes)
     gc = gspread.authorize(creds)
+
     sheet_id = os.environ.get("SHEET_ID", "").strip() or os.environ.get("SPREADSHEET_ID", "").strip()
     if sheet_id:
         return gc.open_by_key(sheet_id)
-    return gc.open(os.environ.get("SHEET_NAME", "Personal_Master_Sheet").strip())
+
+    sheet_name = os.environ.get("SHEET_NAME", "").strip()
+    if sheet_name:
+        return gc.open(sheet_name)
+
+    files = gc.list_spreadsheet_files()
+    if files:
+        return gc.open_by_key(files[0]["id"])
+    raise RuntimeError("服務帳號下找不到任何已共用的 Google 試算表")
 
 def get_ws_ci(sh, name):
     target = name.strip().lower()
@@ -63,7 +79,7 @@ def get_daily_targets(sh):
         for r in ws.get_all_values():
             if len(r) < 2:
                 continue
-            k, v = str(r).lower(), safe_float(r, 0)
+            k, v = str(r[0]).lower(), safe_float(r[1], 0)
             if v <= 0:
                 continue
             if "protein" in k or "蛋白" in k:
@@ -76,6 +92,7 @@ def get_daily_targets(sh):
                 kcal_tgt = v
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
+
 
 
 # === [PART 2/9] START ===
@@ -991,8 +1008,11 @@ def index():
 def api_dash():
     if not check_pin(request.args.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
-    projects = load_cloud_projects()
-    return jsonify({"projects": projects})
+    try:
+        projects = load_cloud_projects()
+        return jsonify({"projects": projects})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/api/new_proj", methods=["POST"])
 def api_new_proj():
@@ -1045,5 +1065,3 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 9/9] END ===
-
-
