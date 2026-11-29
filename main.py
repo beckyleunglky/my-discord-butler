@@ -899,7 +899,7 @@ function openProjectManager(){
 
 
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll、分頁與對話渲染，並統一拼合HTML_JS_1）
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll、分頁與對話渲染，並統一拼合HTML_APP）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1047,12 +1047,13 @@ function copyLastBotMsg(){
 
 loadAll(false);
 </script>
+</body>
+</html>
 """
 
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
-HTML_JS_2 = ""
+HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
-
 
 
 
@@ -1072,7 +1073,6 @@ def build_genie_png():
     for i in range(10):
         p1, p2 = pts[i], pts[(i + 1) % 10]
         segs.append((p1[0], p1[1], p2[0], p2[1]))
-
 
     rays = []
     for k in range(5):
@@ -1197,3 +1197,4 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 9/9] END ===
+
