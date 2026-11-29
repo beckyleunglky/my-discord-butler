@@ -1,5 +1,5 @@
 # === [PART 1/9] START ===
-# 【功能備註】基礎設定與 Google Sheets 連線引擎（套件匯入、安全數字解析、試算表連線、每日營養目標讀取）
+# 【功能備註】基礎設定與 Google Sheets 連線引擎（自動相容多組憑證環境變數、安全數字解析、每日營養目標讀取）
 import os
 import re
 import json
@@ -26,9 +26,14 @@ def safe_float(val, default=0.0):
         return default
 
 def get_sheet():
-    raw_creds = os.environ.get("GOOGLE_CREDENTIALS", "").strip()
+    raw_creds = ""
+    for env_key in ("GOOGLE_CREDENTIALS", "GOOGLE_CREDENTIALS_JSON", "GCP_CREDENTIALS", "SERVICE_ACCOUNT_JSON", "GSHEET_CREDENTIALS"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            raw_creds = val
+            break
     if not raw_creds:
-        raise RuntimeError("Missing GOOGLE_CREDENTIALS")
+        raise RuntimeError("Missing GOOGLE_CREDENTIALS（請檢查 Render 環境變數名稱）")
     info = json.loads(raw_creds)
     scopes = [
         "https://googleapis.com",
@@ -36,7 +41,7 @@ def get_sheet():
     ]
     creds = Credentials.from_service_account_info(info, scopes=scopes)
     gc = gspread.authorize(creds)
-    sheet_id = os.environ.get("SHEET_ID", "").strip()
+    sheet_id = os.environ.get("SHEET_ID", "").strip() or os.environ.get("SPREADSHEET_ID", "").strip()
     if sheet_id:
         return gc.open_by_key(sheet_id)
     return gc.open(os.environ.get("SHEET_NAME", "Personal_Master_Sheet").strip())
@@ -71,6 +76,7 @@ def get_daily_targets(sh):
                 kcal_tgt = v
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
+
 
 # === [PART 2/9] START ===
 def get_model_candidates():
@@ -516,9 +522,8 @@ def process_message(user_id, text, imgs, proj):
     return rep
 # === [PART 5/9] END ===
 
-
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（選中標籤改用沉穩焦糖色呼應Genie圖示、上下固定列100%滿版、適配Phone/Tablet/Desktop）
+# 【功能備註】前端網頁結構與全平台自適應介面（所有選中標籤統一改用焦糖琥珀色、上下固定列100%滿版、適配Phone/Tablet/Desktop）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -538,7 +543,7 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(11.5px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
 .tab:hover,.chip:hover{filter:brightness(1.12)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
-.tab.active{background:#9a5b13;color:#fef3c7;border:1px solid #d97706;font-weight:600}
+.tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border:1px solid #d97706 !important;font-weight:600}
 .tab.add{background:#334155;color:#f8fafc;border:1px solid #475569;font-weight:600}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:clamp(12px,2dvh,20px);display:flex;flex-direction:column;gap:10px}
 .msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:clamp(14.5px,1.9dvh,16px);word-break:break-word;overflow-wrap:anywhere}
@@ -586,6 +591,9 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 </div>
 """
 # === [PART 6/9] END ===
+
+
+
 
 # === [PART 7/9] START ===
 # 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（第一行3固定標籤滿版、第二行固定+Project與自訂專案、自訂專案配Close與Clear雙掣）
