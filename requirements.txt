@@ -1,6 +1,6 @@
 flask
-gspread
-google-auth
+requests
 google-genai
 pytz
 gunicorn
+gspread
