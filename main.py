@@ -132,8 +132,9 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
     raise RuntimeError(f"所有模型均呼叫失敗：{last_err}")
 # === [PART 2/9] END ===
 
+
 # === [PART 3/9] START ===
-# 【功能備註】雲端專案與對話資料庫（嚴格對齊Sheets原有6欄順序、支援專案建立/改名/徹底刪除、Record不入log）
+# 【功能備註】雲端專案與對話資料庫（修正r[0]~r[4]欄位索引、嚴格對齊Sheets原有6欄順序、Record不入log）
 def get_chat_ws(sh):
     ws = get_ws_ci(sh, "chat_logs")
     if not ws:
@@ -162,11 +163,11 @@ def load_cloud_projects():
         for r in rows[1:]:
             if len(r) < 5:
                 continue
-            pid = str(r).strip()
-            pname = str(r).strip() or pid
-            persona = str(r).strip()
-            role = str(r).strip()
-            msg_txt = str(r)
+            pid = str(r[0]).strip()
+            pname = str(r[1]).strip() or pid
+            persona = str(r[2]).strip()
+            role = str(r[3]).strip()
+            msg_txt = str(r[4])
             if not pid or pid == "record":
                 continue
             if pid not in projs:
@@ -192,7 +193,7 @@ def rename_cloud_project(pid, new_name):
     ws = get_chat_ws(sh)
     rows = ws.get_all_values()
     for idx, r in enumerate(rows[1:], start=2):
-        if len(r) > 0 and str(r).strip() == pid:
+        if len(r) > 0 and str(r[0]).strip() == pid:
             ws.update_cell(idx, 2, new_name)
 
 def delete_cloud_project(pid):
@@ -201,7 +202,7 @@ def delete_cloud_project(pid):
     sh = get_sheet()
     ws = get_chat_ws(sh)
     rows = ws.get_all_values()
-    to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 0 and str(r).strip() == pid]
+    to_del = [idx for idx, r in enumerate(rows[1:], start=2) if len(r) > 0 and str(r[0]).strip() == pid]
     for idx in reversed(to_del):
         ws.delete_rows(idx)
 
@@ -212,12 +213,12 @@ def build_sheets_context(sh):
     month_str = hk_now.strftime("%Y-%m")
     ws_in = get_ws_ci(sh, "intake")
     if ws_in:
-        today_items = [f"{r}({r}kcal)" for r in ws_in.get_all_values()[1:] if len(r) > 6 and today_str in str(r)]
+        today_items = [f"{r[2]}({r[6]}kcal)" for r in ws_in.get_all_values()[1:] if len(r) > 6 and today_str in str(r[0])]
         if today_items:
             lines.append("今日飲食：" + "、".join(today_items))
     ws_ac = get_ws_ci(sh, "accounting")
     if ws_ac:
-        m_total = sum(safe_float(r) for r in ws_ac.get_all_values()[1:] if len(r) > 3 and month_str in str(r))
+        m_total = sum(safe_float(r[3]) for r in ws_ac.get_all_values()[1:] if len(r) > 3 and month_str in str(r[0]))
         lines.append(f"本月累計消費：${m_total:g}")
     return "\n".join(lines)
 # === [PART 3/9] END ===
@@ -313,6 +314,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4/9] END ===
+
 
 
 # === [PART 5/9] START ===
@@ -502,6 +504,7 @@ def process_message(user_id, text, imgs, proj):
 
     return "\n".join(preview)
 # === [PART 5/9] END ===
+
 
 
 # === [PART 6/9] START ===
