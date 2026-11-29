@@ -1,5 +1,5 @@
 # === [PART 1/9] START ===
-# 【功能備註】基礎設定與 GAS_WEBAPP_URL 試算表轉接引擎（直接透過 Google Apps Script 接口讀寫所有分頁）
+# 【功能備註】基礎設定與 GAS_WEBAPP_URL 試算表轉接引擎（100%對齊Apps Script的doGet與doPost接口格式）
 import os
 import re
 import json
@@ -24,16 +24,24 @@ def safe_float(val, default=0.0):
     except Exception:
         return default
 
-def _gas_call(payload):
+def _gas_url():
     url = os.environ.get("GAS_WEBAPP_URL", "").strip()
     if not url:
         raise RuntimeError("Missing GAS_WEBAPP_URL")
-    r = requests.post(url, json=payload, timeout=25)
+    return url
+
+def _gas_get(sheet_name):
+    r = requests.get(_gas_url(), params={"sheet": sheet_name}, timeout=25)
     r.raise_for_status()
-    try:
-        return r.json()
-    except Exception:
-        return {"ok": True, "raw": r.text}
+    d = r.json()
+    if "error" in d:
+        return None
+    return d.get("values") or []
+
+def _gas_post(payload):
+    r = requests.post(_gas_url(), json=payload, timeout=25)
+    r.raise_for_status()
+    return r.json()
 
 class GasWorksheet:
     def __init__(self, title, rows=None):
@@ -43,29 +51,27 @@ class GasWorksheet:
     def get_all_values(self):
         if self._rows is not None:
             return self._rows
-        res = _gas_call({"action": "read", "sheet": self.title})
-        if isinstance(res, list):
-            self._rows = res
-        elif isinstance(res, dict):
-            self._rows = res.get("rows") or res.get("data") or res.get("values") or []
-        else:
-            self._rows = []
+        vals = _gas_get(self.title)
+        self._rows = vals if vals is not None else []
         return self._rows
 
     def append_row(self, row, value_input_option="USER_ENTERED"):
-        _gas_call({"action": "append", "sheet": self.title, "row": row})
+        _gas_post({"action": "append", "sheet": self.title, "rows": [row]})
         if self._rows is not None:
             self._rows.append(row)
 
     def update_cell(self, r_idx, c_idx, val):
-        _gas_call({"action": "update_cell", "sheet": self.title, "row": r_idx, "col": c_idx, "value": val})
-        if self._rows is not None and len(self._rows) >= r_idx:
-            while len(self._rows[r_idx - 1]) < c_idx:
-                self._rows[r_idx - 1].append("")
-            self._rows[r_idx - 1][c_idx - 1] = val
+        rows = self.get_all_values()
+        if len(rows) >= r_idx:
+            target_row = list(rows[r_idx - 1])
+            while len(target_row) < c_idx:
+                target_row.append("")
+            target_row[c_idx - 1] = val
+            _gas_post({"action": "update", "sheet": self.title, "row_index": r_idx, "row": target_row})
+            rows[r_idx - 1] = target_row
 
     def delete_rows(self, r_idx):
-        _gas_call({"action": "delete_row", "sheet": self.title, "row": r_idx})
+        _gas_post({"action": "delete", "sheet": self.title, "row_index": r_idx})
         if self._rows is not None and len(self._rows) >= r_idx:
             self._rows.pop(r_idx - 1)
 
@@ -76,11 +82,13 @@ class GasSpreadsheet:
     def get_or_init(self, name):
         key = name.strip().lower()
         if key not in self._sheets:
-            self._sheets[key] = GasWorksheet(name)
+            vals = _gas_get(name)
+            if vals is None:
+                return None
+            self._sheets[key] = GasWorksheet(name, vals)
         return self._sheets[key]
 
     def add_worksheet(self, title, rows=1000, cols=8):
-        _gas_call({"action": "create_sheet", "sheet": title})
         ws = GasWorksheet(title, [])
         self._sheets[title.strip().lower()] = ws
         return ws
@@ -97,7 +105,7 @@ def get_daily_targets(sh):
     w_tgt = safe_float(os.environ.get("TARGET_WATER", 2000), 2000.0)
     kcal_tgt = safe_float(os.environ.get("TARGET_KCAL", 1600), 1600.0)
     ws = get_ws_ci(sh, "targets")
-    try:
+    if ws:
         for r in ws.get_all_values():
             if len(r) < 2:
                 continue
@@ -112,8 +120,6 @@ def get_daily_targets(sh):
                 w_tgt = v
             elif "kcal" in k or "cal" in k or "熱量" in k or "卡" in k:
                 kcal_tgt = v
-    except Exception:
-        pass
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
 
