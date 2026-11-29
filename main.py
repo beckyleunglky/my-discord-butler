@@ -663,7 +663,7 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 
 
 # === [PART 7/9] START ===
-# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（無阻塞PIN驗證、15秒連線超時保護、三行等高標籤渲染）
+# 【功能備註】前端核心載入與分頁渲染引擎（獨立閉合script區塊，確保loadAll必定執行）
 HTML_JS_1 = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
@@ -759,7 +759,7 @@ function renderTabs(){
   let add = document.createElement("button");
   add.className = "tab add";
   add.innerText = "➕ Project";
-  add.onclick = openProjectManager;
+  add.onclick = () => { if(typeof openProjectManager === "function") openProjectManager(); };
   projBox.appendChild(add);
 
   let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id));
@@ -806,8 +806,8 @@ function renderChat(){
     bar.appendChild(makeChip("💰 理財分析", () => quick("幫我分析下今個月洗費狀況"), ""));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   } else {
-    bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, ""));
-    bar.appendChild(makeChip("🗑️ Clear Project", clearCurrentProject, "danger"));
+    bar.appendChild(makeChip("📁 Close Project", () => { if(typeof closeCurrentProject === "function") closeCurrentProject(); }, ""));
+    bar.appendChild(makeChip("🗑️ Clear Project", () => { if(typeof clearCurrentProject === "function") clearCurrentProject(); }, "danger"));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
   }
 }
@@ -820,20 +820,19 @@ function copyLastBotMsg(){
   let lastTxt = bots[bots.length - 1].text;
   navigator.clipboard.writeText(lastTxt).then(() => alert("✅ 已複製最新文字結果！")).catch(() => prompt("請手動複製：", lastTxt));
 }
+
+loadAll(false);
+</script>
 """
 # === [PART 7/9] END ===
 
 
-
-
-
-
 # === [PART 8A/9] START ===
-# 【功能備註】前端訊息發送與互動邏輯（A段：全域錯誤捕捉、右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
-HTML_JS_2 = """
+# 【功能備註】前端訊息發送與互動邏輯（A段：獨立script標籤、右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
+HTML_JS_2 = """<script>
 window.onerror = function(msg, url, line){
   let c = document.getElementById("chat");
-  if(c) c.innerHTML = "<div class='msg b'>❌ 前端腳本錯誤 (第 " + line + " 行)：" + msg + "</div>";
+  if(c) c.innerHTML += "<div class='msg b'>❌ 腳本錯誤 (第 " + line + " 行)：" + msg + "</div>";
 };
 
 function addMsg(t, cls){
@@ -902,6 +901,12 @@ async function sendPayload(t, b64s){
   }
 }
 # === [PART 8A/9] END ===
+
+
+
+
+
+
 
 # === [PART 8B/9] START ===
 # 【功能備註】前端專案總管與互動邏輯（B段：Close暫時收起、Clear徹底刪除、改名、建立新專案）
