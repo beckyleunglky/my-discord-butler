@@ -124,17 +124,15 @@ def get_daily_targets(sh):
 # === [PART 1/9] END ===
 
 
-
 # === [PART 2A/9] START ===
-# 【功能備註】實時查詢可用模型清單（A段：動態抓取正式版Flash模型、優先輕量極速型號、設15秒防卡死超時）
+# 【功能備註】實時查詢可用模型清單（A段：動態抓取正式版Flash模型、優先輕量極速型號、設20秒超時保護）
 _CACHED_MODELS = []
-_NO_THINK_UNSUPPORTED = set()
 
 def _get_client():
     k = os.environ.get("_".join(["GEMINI", "API", "KEY"]), "").strip()
     if not k:
         raise RuntimeError("Missing API Key")
-    return genai.Client(api_key=k, http_options={"timeout": 15000})
+    return genai.Client(api_key=k, http_options={"timeout": 20000})
 
 def get_model_candidates():
     global _CACHED_MODELS
@@ -159,47 +157,39 @@ def get_model_candidates():
     lite_flash.sort(reverse=True)
     std_flash.sort(reverse=True)
     backup.sort(reverse=True)
-    _CACHED_MODELS = (std_flash + lite_flash + backup)[:3]
+    _CACHED_MODELS = (lite_flash + std_flash + backup)[:2]
     return _CACHED_MODELS
 # === [PART 2A/9] END ===
 
 
 # === [PART 2B/9] START ===
-# 【功能備註】智慧模型呼叫引擎（B段：自動降級重試、支援JSON輸出與聯網搜尋、記憶模型思考配置免重複試錯）
+# 【功能備註】智慧模型呼叫引擎（B段：單次極速呼叫、自動降級重試、支援JSON輸出與聯網搜尋，消除重複超時疊加）
 def call_gemini_smart(parts, use_search=False, json_mode=False):
     client = _get_client()
     last_err = None
     for m_name in get_model_candidates():
-        think_opts = (False,) if m_name in _NO_THINK_UNSUPPORTED else (True, False)
-        for disable_think in think_opts:
-            try:
-                kw = {}
-                if json_mode:
-                    kw["response_mime_type"] = "application/json"
-                if use_search and not json_mode:
-                    kw["tools"] = [{"_".join(["google", "search"]): {}}]
-                if disable_think:
-                    kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-                cfg = types.GenerateContentConfig(**kw) if kw else None
-                resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
-                if resp and resp.text:
-                    return resp.text
-            except Exception as e:
-                last_err = e
-                if disable_think:
-                    _NO_THINK_UNSUPPORTED.add(m_name)
-                    continue
-                if use_search and not json_mode:
-                    try:
-                        resp2 = client.models.generate_content(model=m_name, contents=parts)
-                        if resp2 and resp2.text:
-                            return resp2.text
-                    except Exception as e2:
-                        last_err = e2
-                break
+        try:
+            kw = {}
+            if json_mode:
+                kw["response_mime_type"] = "application/json"
+            if use_search and not json_mode:
+                kw["tools"] = [{"_".join(["google", "search"]): {}}]
+            cfg = types.GenerateContentConfig(**kw) if kw else None
+            resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
+            if resp and resp.text:
+                return resp.text
+        except Exception as e:
+            last_err = e
+            if use_search and not json_mode:
+                try:
+                    resp2 = client.models.generate_content(model=m_name, contents=parts)
+                    if resp2 and resp2.text:
+                        return resp2.text
+                except Exception as e2:
+                    last_err = e2
+            continue
     raise RuntimeError(f"呼叫失敗：{last_err}")
 # === [PART 2B/9] END ===
-
 
 
 
