@@ -986,7 +986,7 @@ async function renameProject(p){
 }
 
 async function deleteProject(p){
-  if(!confirm("⚠️ 確定要徹底清除並刪除「" + p.name + "」嗎？\\n此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
+  if(!confirm("⚠️ 確定要徹底清除並刪除「" + p.name + "」嗎？此操作會永久刪除該專案及所有雲端對話紀錄，無法復原！")) return;
   delete projects[p.id];
   closedTabs = closedTabs.filter(x => x !== p.id);
   localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
