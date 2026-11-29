@@ -662,12 +662,10 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 # === [PART 6/9] END ===
 
 
-
 # === [PART 7/9] START ===
-# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（第一行3固定標籤滿版、第二行固定+Project與自訂專案、自訂專案配Close與Clear雙掣）
+# 【功能備註】前端圖片極速壓縮與兩行分頁渲染引擎（無阻塞PIN驗證、15秒連線超時保護、三行等高標籤渲染）
 HTML_JS_1 = """<script>
-let pin = localStorage.getItem("butler_pin") || prompt("請輸入專屬 PIN 密碼：");
-if(pin) localStorage.setItem("butler_pin", pin);
+let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
@@ -712,17 +710,32 @@ async function handleCam(inp){
 }
 
 async function loadAll(keepCur = false){
+  let chatBox = document.getElementById("chat");
+  if(chatBox) chatBox.innerHTML = "<div class='msg b'>⏳ 正在向伺服器請求雲端數據...</div>";
+  let ctrl = new AbortController();
+  let timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin || ""));
-    if(r.status === 401){ localStorage.removeItem("butler_pin"); alert("PIN 錯誤"); location.reload(); return; }
+    let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin), {signal: ctrl.signal, cache: "no-store"});
+    clearTimeout(timer);
+    if(r.status === 401){
+      localStorage.removeItem("butler_pin");
+      let inputPin = prompt("請輸入專屬 PIN 密碼：");
+      if(inputPin){ pin = inputPin.trim(); localStorage.setItem("butler_pin", pin); return loadAll(keepCur); }
+      chatBox.innerHTML = "<div class='msg b'>🔒 需要輸入正確 PIN 密碼才能存取，請重新整理頁面。</div>";
+      return;
+    }
     let d = await r.json();
     if(!r.ok) throw new Error(d.error || ("HTTP " + r.status));
     projects = d.projects || {};
     if(!keepCur || !getProj(curId)) curId = "record";
     renderTabs(); renderChat();
   } catch(e) {
-    document.getElementById("chat").innerHTML = "";
-    addMsg("⚠️ 載入失敗（" + e.message + "），請重新整理頁面再試。", "b");
+    clearTimeout(timer);
+    let reason = e.name === "AbortError" ? "連線超過 15 秒（後端或 Google Sheets 喚醒中）" : e.message;
+    chatBox.innerHTML = "";
+    addMsg("⚠️ 載入失敗：" + reason, "b");
+    let bar = document.getElementById("chips");
+    if(bar){ bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重新連線", () => loadAll(false), "ok")); }
   }
 }
 
@@ -809,6 +822,11 @@ function copyLastBotMsg(){
 }
 """
 # === [PART 7/9] END ===
+
+
+
+
+
 
 # === [PART 8A/9] START ===
 # 【功能備註】前端訊息發送與互動邏輯（A段：全域錯誤捕捉、右下角HH:MM時間戳氣泡、圖片壓縮發送、25秒防卡死超時保護）
