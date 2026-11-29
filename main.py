@@ -788,10 +788,119 @@ async function sendPayload(t, b64s){
 
 
 
-
 # === [PART 7B/9] START ===
-# 【功能備註】前端核心引擎（B段：雲端數據同步、分頁渲染、內建Close/Clear Project雙掣確保100%可用，並拼合HTML_JS_1）
+# 【功能備註】前端核心引擎（B段：雲端數據同步、分頁渲染、內建專案管理彈窗與建立/改名/刪除邏輯）
 HTML_JS_1B = """
+function closeModal(){
+  let m = document.getElementById("projModal");
+  if(m) m.style.display = "none";
+}
+
+async function createNewProject(){
+  let name = prompt("請輸入新專案名稱：");
+  if(!name || !name.trim()) return;
+  let persona = prompt("請輸入專屬角色設定或指令（可留空）：") || "";
+  let newProj = {id: "proj_" + Date.now(), name: name.trim(), mode: "custom", persona: persona.trim(), msgs: []};
+  try {
+    let r = await fetch("/api/new_proj", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, proj: newProj})
+    });
+    let d = await r.json();
+    if(!r.ok || !d.ok) throw new Error(d.error || "建立失敗");
+    projects[newProj.id] = newProj;
+    closedTabs = closedTabs.filter(x => x !== newProj.id);
+    localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+    curId = newProj.id;
+    closeModal(); renderTabs(); renderChat();
+  } catch(e) {
+    alert("❌ 建立失敗：" + e.message);
+  }
+}
+
+async function renameProject(pid, oldName){
+  let newName = prompt("請輸入新的專案名稱：", oldName);
+  if(!newName || !newName.trim() || newName.trim() === oldName) return;
+  try {
+    let r = await fetch("/api/rename_proj", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, id: pid, name: newName.trim()})
+    });
+    let d = await r.json();
+    if(!r.ok || !d.ok) throw new Error(d.error || "改名失敗");
+    if(projects[pid]) projects[pid].name = newName.trim();
+    renderTabs();
+    if(curId === pid) renderChat();
+    openProjectManager();
+  } catch(e) {
+    alert("❌ 改名失敗：" + e.message);
+  }
+}
+
+function openProjectManager(){
+  let m = document.getElementById("projModal");
+  let list = document.getElementById("projList");
+  if(!m || !list){ createNewProject(); return; }
+  list.innerHTML = "";
+
+  let newBtn = document.createElement("button");
+  newBtn.className = "new-btn";
+  newBtn.innerText = "➕ 建立新專案 (New Project)";
+  newBtn.onclick = createNewProject;
+  list.appendChild(newBtn);
+
+  let customs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id));
+  if(!customs.length){
+    let empty = document.createElement("div");
+    empty.style.cssText = "text-align:center;color:#94a3b8;font-size:13px;padding:12px 0";
+    empty.innerText = "目前尚未建立自訂專案";
+    list.appendChild(empty);
+  } else {
+    customs.forEach(p => {
+      let item = document.createElement("div");
+      item.className = "p-item";
+      let info = document.createElement("div");
+      info.className = "p-info";
+      info.onclick = () => {
+        closedTabs = closedTabs.filter(x => x !== p.id);
+        localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
+        curId = p.id; closeModal(); renderTabs(); renderChat();
+      };
+      let title = document.createElement("div");
+      title.className = "p-title";
+      title.innerText = p.name + (closedTabs.includes(p.id) ? "（已收起）" : "");
+      let sub = document.createElement("div");
+      sub.className = "p-sub";
+      sub.innerText = p.persona || "一般自訂對話專案";
+      info.appendChild(title); info.appendChild(sub);
+
+      let acts = document.createElement("div");
+      acts.className = "p-acts";
+      let renBtn = document.createElement("button");
+      renBtn.className = "p-btn";
+      renBtn.innerText = "改名";
+      renBtn.onclick = () => renameProject(p.id, p.name);
+      let delBtn = document.createElement("button");
+      delBtn.className = "p-btn del";
+      delBtn.innerText = "刪除";
+      delBtn.onclick = async () => { curId = p.id; await clearCurrentProject(); openProjectManager(); };
+      acts.appendChild(renBtn); acts.appendChild(delBtn);
+      item.appendChild(info); item.appendChild(acts);
+      list.appendChild(item);
+    });
+  }
+  m.style.display = "flex";
+}
+"""
+# === [PART 7B/9] END ===
+
+
+
+# === [PART 7C/9] START ===
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll、分頁與對話渲染，並統一拼合HTML_JS_1）
+HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
   if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
@@ -809,8 +918,6 @@ async function clearCurrentProject(){
   let ok = true;
   try { ok = confirm("⚠️ 確定要徹底刪除專案「" + p.name + "」及其所有雲端對話紀錄嗎？此操作無法還原！"); } catch(e) { ok = true; }
   if(!ok) return;
-  let bar = document.getElementById("chips");
-  if(bar) bar.innerHTML = "<button class='chip'>⏳ 正在刪除專案...</button>";
   try {
     let r = await fetch("/api/delete_proj", {
       method: "POST",
@@ -826,7 +933,6 @@ async function clearCurrentProject(){
     renderTabs(); renderChat();
   } catch(e) {
     alert("❌ 刪除失敗：" + e.message);
-    renderChat();
   }
 }
 
@@ -878,7 +984,7 @@ function renderTabs(){
   let add = document.createElement("button");
   add.className = "tab add";
   add.innerText = "➕ Project";
-  add.onclick = () => { if(typeof openProjectManager === "function") openProjectManager(); };
+  add.onclick = openProjectManager;
   projBox.appendChild(add);
   let customProjs = Object.values(projects).filter(p => !["record", "advisor", "ocr"].includes(p.id) && !closedTabs.includes(p.id));
   customProjs.forEach(p => {
@@ -943,8 +1049,10 @@ loadAll(false);
 </script>
 """
 
-HTML_JS_1 = HTML_JS_1A + HTML_JS_1B
-# === [PART 7B/9] END ===
+HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
+HTML_JS_2 = ""
+# === [PART 7C/9] END ===
+
 
 
 
