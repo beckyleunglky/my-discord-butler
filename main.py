@@ -123,27 +123,46 @@ def get_daily_targets(sh):
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
 
-
 # === [PART 2/9] START ===
+# === [PART 2/9] START ===
+# 【功能備註】實時向 Google 查詢當前可用模型清單，永遠自動抓取最新可用型號，絕不寫死過期型號
+_CACHED_MODELS = []
+
+def _get_client():
+    k = os.environ.get("_".join(["GEMINI", "API", "KEY"]), "").strip()
+    if not k:
+        raise RuntimeError("Missing API Key")
+    return genai.Client(api_key=k)
+
 def get_model_candidates():
-    custom = os.environ.get("GEMINI_MODEL", "").strip()
-    base = [
-        "gemini-flash-latest",
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-pro-latest",
-    ]
-    out = []
-    for m in ([custom] if custom else []) + base:
-        if m and m not in out:
-            out.append(m)
-    return out
+    global _CACHED_MODELS
+    if _CACHED_MODELS:
+        return _CACHED_MODELS
+    client = _get_client()
+    flash_list, pro_list, other_list = [], [], []
+    for m in client.models.list():
+        actions = getattr(m, "supported_actions", None) or []
+        if "generateContent" not in actions:
+            continue
+        name = (getattr(m, "name", "") or "").replace("models/", "")
+        low = name.lower()
+        if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer")):
+            continue
+        if "flash" in low and "lite" not in low:
+            flash_list.append(name)
+        elif "pro" in low:
+            pro_list.append(name)
+        else:
+            other_list.append(name)
+    flash_list.sort(reverse=True)
+    pro_list.sort(reverse=True)
+    other_list.sort(reverse=True)
+    _CACHED_MODELS = flash_list + pro_list + other_list
+    return _CACHED_MODELS
+
 
 def call_gemini_smart(parts, use_search=False, json_mode=False):
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("Missing GEMINI_API_KEY")
-    client = genai.Client(api_key=api_key)
+    client = _get_client()
     last_err = None
 
     for model_name in get_model_candidates():
@@ -177,6 +196,7 @@ def call_gemini_smart(parts, use_search=False, json_mode=False):
 
     raise RuntimeError(f"所有模型均呼叫失敗：{last_err}")
 # === [PART 2/9] END ===
+
 
 
 
