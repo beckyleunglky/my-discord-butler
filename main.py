@@ -11,20 +11,21 @@
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（無 PART 8）：
 #    - PART 1/9          ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
-#    - PART 2A & 2B/9    ：零硬編碼動態模型抓取與智慧呼叫引擎。
+#    - PART 2A & 2B/9    ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
 #    - PART 3/9          ：雲端專案與 chat_logs 6 欄資料庫操作。
 #    - PART 4A/4B/4C/9   ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                          新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
 #    - PART 5A/5B/5C/5D/9：Record 庫存餘數計算、多模態結構化解析（支援「進度分析」指令）與五大分頁預覽入表。
 #    - PART 6/9          ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕且上下列固定不隨捲動消失）。
-#    - PART 7A/7B/7C/9   ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 動態跳秒計時），拼合 HTML_APP。
+#    - PART 7A/7B/7C/9   ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 跳秒計時與靜音一鍵複製），拼合 HTML_APP。
 #    - PART 9/9          ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
 #                          /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
 #
 # 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
-# 1. 零硬編碼模型版本：必須保留 client.models.list() 動態過濾預覽/實驗版，優先選用正式版
-#    Flash-Lite / Flash 模型，配置超時與自動降級重試，絕不寫死模型版本號或加入多餘試錯迴圈。
+# 1. 零硬編碼模型版本：必須保留 client.models.list() 動態過濾預覽、實驗、生圖及語音模型
+#    （image/imagen/veo/tts/audio/live/customtools/preview/exp），優先選用最多 4 個正式版
+#    Flash-Lite / Flash 對話模型，配置超時與自動降級重試，絕不寫死模型版本號。
 # 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
 #    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
 #
@@ -42,7 +43,8 @@
 #      一般購買或食用不觸發庫存變動。
 #    - 對話紀錄絕不寫入 chat_logs。
 # 2. 🖼️ Image to Txt（ocr）模式：
-#    - 純過渡極速辨識通道（支援一鍵複製），對話與圖片絕不寫入 chat_logs，且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
+#    - 純過渡極速辨識通道（無彈窗靜音一鍵複製，按鈕短暫顯示「✅ 已複製！」），對話與圖片絕不寫入 chat_logs，
+#      且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
 # 3. 💬 Consultant 與自訂 Project：
 #    - 啟用 Google 聯網搜尋（Consultant 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
 #    - 傾計原則：背景統計僅作暗中參考，除非用戶主動問起今日進度或欠幾多，否則不在對話中主動報出營養缺口數字。
@@ -79,6 +81,10 @@
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
+
+
+
+
 
 
 
@@ -210,10 +216,8 @@ def get_daily_targets(sh):
 
 
 
-
-
 # === [PART 2A/9] START ===
-# 【功能備註】實時查詢可用模型清單（A段：動態抓取正式版Flash模型、優先輕量極速型號、設20秒超時保護）
+# 【功能備註】實時查詢可用模型清單（A段：動態過濾image/preview/exp生圖及實驗模型、優先正式版Flash對話模型）
 _CACHED_MODELS = []
 
 def _get_client():
@@ -228,13 +232,14 @@ def get_model_candidates():
         return _CACHED_MODELS
     client = _get_client()
     lite_flash, std_flash, backup = [], [], []
+    bad_kw = ("embedding", "imagen", "image", "veo", "tts", "audio", "live", "customtools", "robotics", "computer", "thinking", "deep-research", "preview", "exp", "lite-001")
     for m in client.models.list():
         actions = getattr(m, "supported_actions", None) or []
         if "generateContent" not in actions:
             continue
         name = (getattr(m, "name", "") or "").replace("models/", "")
         low = name.lower()
-        if "gemini" not in low or any(x in low for x in ("embedding", "imagen", "veo", "tts", "audio", "robotics", "computer", "thinking", "deep-research", "preview", "exp")):
+        if "gemini" not in low or any(x in low for x in bad_kw):
             continue
         if "flash-lite" in low:
             lite_flash.append(name)
@@ -245,39 +250,15 @@ def get_model_candidates():
     lite_flash.sort(reverse=True)
     std_flash.sort(reverse=True)
     backup.sort(reverse=True)
-    _CACHED_MODELS = (lite_flash + std_flash + backup)[:2]
+    _CACHED_MODELS = (lite_flash + std_flash + backup)[:4]
     return _CACHED_MODELS
 # === [PART 2A/9] END ===
 
 
-# === [PART 2B/9] START ===
-# 【功能備註】智慧模型呼叫引擎（B段：單次極速呼叫、自動降級重試、支援JSON輸出與聯網搜尋，消除重複超時疊加）
-def call_gemini_smart(parts, use_search=False, json_mode=False):
-    client = _get_client()
-    last_err = None
-    for m_name in get_model_candidates():
-        try:
-            kw = {}
-            if json_mode:
-                kw["response_mime_type"] = "application/json"
-            if use_search and not json_mode:
-                kw["tools"] = [{"_".join(["google", "search"]): {}}]
-            cfg = types.GenerateContentConfig(**kw) if kw else None
-            resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
-            if resp and resp.text:
-                return resp.text
-        except Exception as e:
-            last_err = e
-            if use_search and not json_mode:
-                try:
-                    resp2 = client.models.generate_content(model=m_name, contents=parts)
-                    if resp2 and resp2.text:
-                        return resp2.text
-                except Exception as e2:
-                    last_err = e2
-            continue
-    raise RuntimeError(f"呼叫失敗：{last_err}")
-# === [PART 2B/9] END ===
+
+
+
+
 
 
 
