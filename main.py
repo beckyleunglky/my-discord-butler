@@ -1045,10 +1045,8 @@ function openProjectManager(){
 # === [PART 7B/9] END ===
 
 
-
-
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll跳秒計時、無彈窗靜音一鍵複製與分頁渲染）
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll跳秒計時、無彈窗靜音複製與自動隱藏空快捷列）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1114,7 +1112,7 @@ async function loadAll(keepCur = false){
     let reason = e.name === "AbortError" ? "連線超過 25 秒（後端或 Google Sheets 喚醒中）" : e.message;
     loadBubble.innerText = "⚠️ 載入失敗：" + reason;
     let bar = document.getElementById("chips");
-    if(bar){ bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重新連線", () => loadAll(false), "ok")); }
+    if(bar){ bar.style.display = "flex"; bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重新連線", () => loadAll(false), "ok")); }
   }
 }
 
@@ -1170,18 +1168,19 @@ function renderChat(){
   (p.msgs || []).forEach(m => addMsg(m.text, m.role));
 
   if(p.id === "record"){
+    bar.style.display = "flex";
     bar.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
     bar.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
     bar.appendChild(makeChip("📊 Daily Analysis", () => quick("進度分析"), ""));
     bar.appendChild(makeChip("📦 Inventory", () => quick("仲有幾多存貨？"), ""));
   } else if(p.id === "ocr"){
+    bar.style.display = "flex";
     bar.appendChild(makeChip("📋 複製最新結果", copyLastBotMsg, "ok"));
     bar.appendChild(makeChip("🧹 清空畫面", () => { p.msgs = []; renderChat(); }, ""));
   } else if(p.id === "advisor"){
-    bar.appendChild(makeChip("🥗 晚餐建議", () => quick("按我今日數據，晚餐食咩好？"), ""));
-    bar.appendChild(makeChip("💰 理財分析", () => quick("幫我分析下今個月洗費狀況"), ""));
-    bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
+    bar.style.display = "none";
   } else {
+    bar.style.display = "flex";
     bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, ""));
     bar.appendChild(makeChip("🗑️ Clear Project", clearCurrentProject, "danger"));
     bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
@@ -1219,6 +1218,7 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
+
 
 
 
