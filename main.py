@@ -8,12 +8,13 @@
 #    （如 PART 5A/9、PART 5B/9、PART 5C/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
 #    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立版本供直接覆蓋，絕不省略行數。
-# 3. 全檔模組架構（無 PART 8）：
+# 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
+# 4. 全檔模組架構（無 PART 8）：
 #    - PART 1/9       ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
 #    - PART 2A & 2B/9 ：零硬編碼動態模型抓取與智慧呼叫引擎。
 #    - PART 3/9       ：雲端專案與 chat_logs 6 欄資料庫操作。
-#    - PART 4/9       ：Daily Analysis 四行進度（含 UTC+8 日期轉換、體重/驗血動態目標、完整單位）、
-#                       Image to Txt 極速過渡 OCR、Consultant 聯網問答。
+#    - PART 4/9       ：Daily Analysis 四行進度（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標、
+#                       完整單位）、Image to Txt 極速過渡 OCR、Consultant 聯網問答。
 #    - PART 5A/5B/5C/9：Record 庫存餘數計算、多模態結構化解析（支援「進度分析」指令）與五大分頁預覽入表。
 #    - PART 6/9       ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕且上下列固定不隨捲動消失）。
 #    - PART 7A/7B/7C/9：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 動態跳秒計時），拼合 HTML_APP。
@@ -76,7 +77,6 @@
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
-
 
 
 
