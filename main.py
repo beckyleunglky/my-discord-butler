@@ -764,13 +764,23 @@ button.send:hover{filter:brightness(1.12)}
 
 
 # === [PART 7A/9] START ===
-# 【功能備註】前端核心引擎（A段：獨立完整閉合script、時間戳氣泡、圖片極速壓縮、55秒發送超時保護）
+# 【功能備註】前端核心引擎（A段：獨立完整閉合script、時間戳氣泡、圖片極速壓縮、即時跳秒計時、55秒發送超時保護）
 HTML_JS_1A = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
 function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
+
+function startTicker(el, prefix){
+  let sec = 0;
+  el.innerText = prefix + " (0s)";
+  let iv = setInterval(() => {
+    sec += 1;
+    el.innerText = prefix + " (" + sec + "s)";
+  }, 1000);
+  return () => clearInterval(iv);
+}
 
 function addMsg(t, cls){
   let c = document.getElementById("chat"), d = document.createElement("div");
@@ -848,6 +858,7 @@ async function sendPayload(t, b64s){
   p.msgs = p.msgs || [];
   p.msgs.push({role: "u", text: uShow});
   let waitBubble = addMsg("⏳ 處理中...", "b");
+  let stopTick = startTicker(waitBubble, "⏳ 處理中...");
   let ctrl = new AbortController();
   let timer = setTimeout(() => ctrl.abort(), 55000);
   try {
@@ -858,10 +869,12 @@ async function sendPayload(t, b64s){
       body: JSON.stringify({pin: pin, text: t, imgs: b64s, proj: {id: p.id, name: p.name, mode: p.mode, persona: p.persona}})
     });
     let d = await r.json();
+    stopTick();
     let rep = d.reply || "⚠️ 無回應";
     waitBubble.innerText = rep;
     p.msgs.push({role: "b", text: rep});
   } catch(e) {
+    stopTick();
     waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 55 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
   } finally {
     clearTimeout(timer);
@@ -873,6 +886,7 @@ async function sendPayload(t, b64s){
 }
 """
 # === [PART 7A/9] END ===
+
 
 
 
@@ -987,7 +1001,7 @@ function openProjectManager(){
 
 
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll、分頁與對話渲染，並統一拼合HTML_APP）
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll跳秒計時、分頁與對話渲染，並統一拼合HTML_APP）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1026,17 +1040,20 @@ async function clearCurrentProject(){
 
 async function loadAll(keepCur = false){
   let chatBox = document.getElementById("chat");
-  if(chatBox) chatBox.innerHTML = "<div class='msg b'>⏳ 正在向伺服器請求雲端數據...</div>";
+  if(chatBox) chatBox.innerHTML = "";
+  let loadBubble = addMsg("⏳ 正在連線並同步雲端數據...", "b");
+  let stopLoadTick = startTicker(loadBubble, "⏳ 正在連線並同步雲端數據...");
   let ctrl = new AbortController();
   let timer = setTimeout(() => ctrl.abort(), 25000);
   try {
     let r = await fetch("/api/dash?pin=" + encodeURIComponent(pin), {signal: ctrl.signal, cache: "no-store"});
     clearTimeout(timer);
+    stopLoadTick();
     if(r.status === 401){
       localStorage.removeItem("butler_pin");
       let inputPin = prompt("請輸入專屬 PIN 密碼：");
       if(inputPin){ pin = inputPin.trim(); localStorage.setItem("butler_pin", pin); return loadAll(keepCur); }
-      chatBox.innerHTML = "<div class='msg b'>🔒 需要輸入正確 PIN 密碼才能存取，請重新整理頁面。</div>";
+      loadBubble.innerText = "🔒 需要輸入正確 PIN 密碼才能存取，請重新整理頁面。";
       return;
     }
     let d = await r.json();
@@ -1046,9 +1063,9 @@ async function loadAll(keepCur = false){
     renderTabs(); renderChat();
   } catch(e) {
     clearTimeout(timer);
+    stopLoadTick();
     let reason = e.name === "AbortError" ? "連線超過 25 秒（後端或 Google Sheets 喚醒中）" : e.message;
-    chatBox.innerHTML = "";
-    addMsg("⚠️ 載入失敗：" + reason, "b");
+    loadBubble.innerText = "⚠️ 載入失敗：" + reason;
     let bar = document.getElementById("chips");
     if(bar){ bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重新連線", () => loadAll(false), "ok")); }
   }
@@ -1098,8 +1115,8 @@ function renderChat(){
   c.innerHTML = ""; bar.innerHTML = "";
   let welcome = "";
   if(p.id === "record") welcome = "👋 Record 模式";
-  else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式;
-  else if(p.id === "advisor") welcome = "💬請講！";
+  else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式";
+  else if(p.id === "advisor") welcome = "💬 請講！";
   else welcome = "💬 專案「" + p.name + "」" + (p.persona ? "（" + p.persona + "）" : "") + " 有咩幫到你";
 
   addMsg(welcome, "b");
@@ -1142,6 +1159,7 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
+
 
 
 
