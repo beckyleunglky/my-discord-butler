@@ -371,12 +371,13 @@ def build_sheets_context(sh):
 
 
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度（支援全格式日期與JS日期字串＋動態體重/驗血目標＋單位補全）、OCR、Consultant 聯網問答
+# 【功能備註】Daily Analysis 四行精簡進度（全版本Python兼容ISO UTC+8日期轉換＋動態體重/驗血目標＋完整單位）、OCR、Consultant 聯網問答
 def _norm_d_str(val):
     s = str(val).strip()
-    if "T" in s and s.endswith("Z"):
+    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
+    if m_iso:
         try:
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00")) + timedelta(hours=8)
+            dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
             return dt.strftime("%Y-%m-%d")
         except Exception:
             pass
@@ -421,11 +422,8 @@ def handle_daily_analysis(sh):
     today_str = hk_now.strftime("%Y-%m-%d")
     ws = get_ws_ci(sh, "intake")
     p_tot = fe_tot = w_tot = kcal_tot = 0.0
-    last_raw = ""
     if ws:
         rows = ws.get_all_values()
-        if len(rows) > 1:
-            last_raw = str(rows[-1])
         for r in rows[1:]:
             if not r:
                 continue
@@ -448,16 +446,13 @@ def handle_daily_analysis(sh):
         diff_s = f"{diff:g}{unit}" if diff > 0 else f"0{unit}（已達標 ✅）"
         return f"{name}: {cur_s}/{tgt_s}{unit}, 欠{diff_s}"
 
-    res = (
+    return (
         f"📊 今日攝取進度（{today_str}）：\n"
         + fmt_line("蛋白質", round(p_tot, 1), t_p, "g") + "\n"
         + fmt_line("鐵質", round(fe_tot, 1), t_fe, "mg") + "\n"
         + fmt_line("水量", round(w_tot, 0), t_w, "ml") + "\n"
         + fmt_line("熱量", round(kcal_tot, 0), t_kcal, "kcal")
     )
-    if p_tot == 0 and fe_tot == 0 and w_tot == 0 and kcal_tot == 0 and last_raw:
-        res += f"\n（最後一列：{last_raw}）"
-    return res
 
 def handle_ocr_mode(text, imgs, ts_str):
     if not imgs:
@@ -472,7 +467,7 @@ def handle_ocr_mode(text, imgs, ts_str):
 
     parts = [prompt]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     return call_gemini_smart(parts, use_search=False, json_mode=False).strip()
@@ -501,13 +496,14 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
     parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     rep = call_gemini_smart(parts, use_search=True, json_mode=False).strip()
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4/9] END ===
+
 
 
 
