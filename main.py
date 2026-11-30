@@ -1097,10 +1097,10 @@ function renderChat(){
   if(!p) return;
   c.innerHTML = ""; bar.innerHTML = "";
   let welcome = "";
-  if(p.id === "record") welcome = "👋 Record 模式：輸入飲食、消費、體重或「入庫 / 出庫」，支援預覽確認入表。";
-  else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式：按 📸 即影或 🖼️ 選圖，自動高清提取純文字並可一鍵複製。";
-  else if(p.id === "advisor") welcome = "💬 Consultant 主顧問（已啟用 Google 聯網搜尋 + 唯讀 Sheets 數據）：隨時發問！";
-  else welcome = "💬 專案「" + p.name + "」" + (p.persona ? "（" + p.persona + "）" : "") + "（已啟用 Google 聯網搜尋）：隨時開始對話！";
+  if(p.id === "record") welcome = "👋 Record 模式";
+  else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式;
+  else if(p.id === "advisor") welcome = "💬請講！";
+  else welcome = "💬 專案「" + p.name + "」" + (p.persona ? "（" + p.persona + "）" : "") + " 有咩幫到你";
 
   addMsg(welcome, "b");
   (p.msgs || []).forEach(m => addMsg(m.text, m.role));
