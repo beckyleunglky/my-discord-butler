@@ -1129,8 +1129,9 @@ function openProjectManager(){
 
 
 
+
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步跳秒計時、Record含Copy八大順序快捷掣、無彈窗靜音複製）
+# 【功能備註】前端核心引擎（C段：頂列含Copy四掣、Record七大順序快捷掣、Close/Clear雙掣與無彈窗靜音複製）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1215,6 +1216,12 @@ function renderTabs(){
       fixedBox.appendChild(b);
     }
   });
+  let cpBtn = document.createElement("button");
+  cpBtn.className = "tab";
+  cpBtn.innerText = "📋 Copy";
+  cpBtn.onclick = (e) => copyLastBotMsg(e.currentTarget);
+  fixedBox.appendChild(cpBtn);
+
   let add = document.createElement("button");
   add.className = "tab add";
   add.innerText = "➕ Project";
@@ -1253,7 +1260,6 @@ function renderChat(){
 
   if(p.id === "record"){
     bar.style.display = "flex";
-    bar.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
     bar.appendChild(makeChip("🥗 Diet", () => quick("Diet"), ""));
     bar.appendChild(makeChip("🩺 Body", () => quick("Body"), ""));
     bar.appendChild(makeChip("💸 Expense", () => quick("Expense"), ""));
@@ -1307,7 +1313,6 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
-
 
 
 
