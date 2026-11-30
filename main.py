@@ -1037,8 +1037,9 @@ function openProjectManager(){
 
 
 
+
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll跳秒計時、分頁與對話渲染，並統一拼合HTML_APP）
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll跳秒計時、無彈窗靜音一鍵複製與分頁渲染）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1142,7 +1143,7 @@ function makeChip(label, onclickFn, extraClass){
   let btn = document.createElement("button");
   btn.className = "chip" + (extraClass ? " " + extraClass : "");
   btn.innerText = label;
-  btn.onclick = onclickFn;
+  btn.onclick = (e) => onclickFn(e.currentTarget);
   return btn;
 }
 
@@ -1178,13 +1179,26 @@ function renderChat(){
   }
 }
 
-function copyLastBotMsg(){
+function copyLastBotMsg(btn){
   let p = getProj(curId);
   if(!p || !p.msgs) return;
   let bots = p.msgs.filter(m => m.role === "b");
-  if(!bots.length){ alert("目前沒有可複製的結果"); return; }
+  if(!bots.length) return;
   let lastTxt = bots[bots.length - 1].text;
-  navigator.clipboard.writeText(lastTxt).then(() => alert("✅ 已複製最新文字結果！")).catch(() => prompt("請手動複製：", lastTxt));
+  let done = () => {
+    if(btn){ btn.innerText = "✅ 已複製！"; setTimeout(() => { btn.innerText = "📋 複製最新結果"; }, 1500); }
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(lastTxt).then(done).catch(() => {
+      let ta = document.createElement("textarea");
+      ta.value = lastTxt; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); document.body.removeChild(ta); done();
+    });
+  } else {
+    let ta = document.createElement("textarea");
+    ta.value = lastTxt; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta); done();
+  }
 }
 
 loadAll(false);
@@ -1196,7 +1210,6 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
-
 
 
 
