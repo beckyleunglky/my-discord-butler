@@ -73,10 +73,6 @@
 
 
 
-
-
-
-
 # === [PART 1/9] START ===
 # 【功能備註】基礎設定與 GAS_WEBAPP_URL 試算表轉接引擎（100%對齊Apps Script的doGet與doPost接口格式）
 import os
@@ -188,7 +184,7 @@ def get_daily_targets(sh):
         for r in ws.get_all_values():
             if len(r) < 2:
                 continue
-            k, v = str(r[0]).lower(), safe_float(r[1], 0)
+            k, v = str(r).lower(), safe_float(r, 0)
             if v <= 0:
                 continue
             if "protein" in k or "蛋白" in k:
@@ -201,6 +197,10 @@ def get_daily_targets(sh):
                 kcal_tgt = v
     return p_tgt, fe_tgt, w_tgt, kcal_tgt
 # === [PART 1/9] END ===
+
+
+
+
 
 
 # === [PART 2A/9] START ===
@@ -362,7 +362,7 @@ def build_sheets_context(sh):
 
 
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度、專屬 Image to Txt 極速過渡 OCR 通道（不寫入chat_logs）、支援聯網搜尋的 Consultant 問答
+# 【功能備註】Daily Analysis 四行精簡進度（精準對齊intake 7欄索引）、專屬 Image to Txt 極速過渡 OCR、Consultant 聯網問答
 def handle_daily_analysis(sh):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     today_str = hk_now.strftime("%Y-%m-%d")
@@ -373,10 +373,12 @@ def handle_daily_analysis(sh):
         for r in rows[1:]:
             if not r or today_str not in str(r):
                 continue
-            p_tot += safe_float(r) if len(r) > 3 else 0.0
-            fe_tot += safe_float(r) if len(r) > 4 else 0.0
-            w_tot += safe_float(r) if len(r) > 5 else 0.0
+            p_tot += safe_float(r) if len(r) > 4 else 0.0
+            fe_tot += safe_float(r) if len(r) > 5 else 0.0
             kcal_tot += safe_float(r) if len(r) > 6 else 0.0
+            portion_str = str(r).lower() if len(r) > 3 else ""
+            if "ml" in portion_str or "水" in (str(r) if len(r) > 2 else ""):
+                w_tot += safe_float(portion_str)
 
     t_p, t_fe, t_w, t_kcal = get_daily_targets(sh)
 
@@ -444,6 +446,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4/9] END ===
+
 
 
 
@@ -679,7 +682,7 @@ def process_message(user_id, text, imgs, proj):
 
 
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（所有選中標籤統一改用焦糖琥珀色、上下固定列100%滿版、適配Phone/Tablet/Desktop）
+# 【功能備註】前端網頁結構與全平台自適應介面（統一焦糖琥珀色系氣泡與發送按鈕、上下固定列100%滿版、適配Phone/Tablet/Desktop）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -703,7 +706,7 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .tab.add{background:#334155;color:#f8fafc;border:1px solid #475569;font-weight:600}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:clamp(12px,2dvh,20px);display:flex;flex-direction:column;gap:10px}
 .msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:clamp(14.5px,1.9dvh,16px);word-break:break-word;overflow-wrap:anywhere}
-.u{align-self:flex-end;background:#2563eb}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
+.u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
 .bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155}
 .chip{flex:1;min-width:0;padding:0 4px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis}
 .chip.danger{background:#991b1b;color:#fff}
@@ -712,7 +715,8 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .ico-btn{height:clamp(38px,5dvh,46px);padding:0 clamp(9px,1.4vw,14px);font-size:clamp(19px,2.5dvh,22px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:14px}
 .badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
 input[type=text]{flex:1;min-width:0;height:clamp(38px,5dvh,46px);padding:0 15px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:clamp(14.5px,1.9dvh,16px)}
-button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:#fff;border:none;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer}
+button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer;transition:filter .15s}
+button.send:hover{filter:brightness(1.12)}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
 .modal{width:100%;max-width:480px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
 .modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
@@ -747,6 +751,9 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#2563eb;color:
 </div>
 """
 # === [PART 6/9] END ===
+
+
+
 
 
 # === [PART 7A/9] START ===
