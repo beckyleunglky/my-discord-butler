@@ -1128,8 +1128,9 @@ function openProjectManager(){
 # === [PART 7B/9] END ===
 
 
+
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步跳秒計時、Record七大順序快捷掣、無彈窗靜音複製）
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步跳秒計時、Record含Copy八大順序快捷掣、無彈窗靜音複製）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1252,6 +1253,7 @@ function renderChat(){
 
   if(p.id === "record"){
     bar.style.display = "flex";
+    bar.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
     bar.appendChild(makeChip("🥗 Diet", () => quick("Diet"), ""));
     bar.appendChild(makeChip("🩺 Body", () => quick("Body"), ""));
     bar.appendChild(makeChip("💸 Expense", () => quick("Expense"), ""));
@@ -1279,8 +1281,9 @@ function copyLastBotMsg(btn){
   let bots = p.msgs.filter(m => m.role === "b");
   if(!bots.length) return;
   let lastTxt = bots[bots.length - 1].text;
+  let origLabel = btn ? btn.innerText : "";
   let done = () => {
-    if(btn){ btn.innerText = "✅ 已複製！"; setTimeout(() => { btn.innerText = "📋 複製最新結果"; }, 1500); }
+    if(btn){ btn.innerText = "✅ 已複製！"; setTimeout(() => { btn.innerText = origLabel; }, 1500); }
   };
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(lastTxt).then(done).catch(() => {
