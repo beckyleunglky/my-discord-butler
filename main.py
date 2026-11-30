@@ -6,15 +6,17 @@
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
 #    （如 PART 5A/9、PART 5B/9、PART 5C/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
-#    與一行中文功能備註。
-# 2. 全檔模組架構（無 PART 8）：
+#    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字。
+# 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立版本供直接覆蓋，絕不省略行數。
+# 3. 全檔模組架構（無 PART 8）：
 #    - PART 1/9       ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
 #    - PART 2A & 2B/9 ：零硬編碼動態模型抓取與智慧呼叫引擎。
 #    - PART 3/9       ：雲端專案與 chat_logs 6 欄資料庫操作。
-#    - PART 4/9       ：Daily Analysis 四行進度、Image to Txt 極速過渡 OCR、Consultant 聯網問答。
-#    - PART 5A/5B/5C/9：Record 庫存餘數計算、多模態結構化解析與五大分頁預覽確認入表。
-#    - PART 6/9       ：全平台自適應深色網頁結構（HTML_HEAD）。
-#    - PART 7A/7B/7C/9：前端單一完整閉合 <script> 引擎（HTML_JS_1），拼合 HTML_APP 後直接銜接 PART 9/9。
+#    - PART 4/9       ：Daily Analysis 四行進度（含 UTC+8 日期轉換、體重/驗血動態目標、完整單位）、
+#                       Image to Txt 極速過渡 OCR、Consultant 聯網問答。
+#    - PART 5A/5B/5C/9：Record 庫存餘數計算、多模態結構化解析（支援「進度分析」指令）與五大分頁預覽入表。
+#    - PART 6/9       ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕且上下列固定不隨捲動消失）。
+#    - PART 7A/7B/7C/9：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 動態跳秒計時），拼合 HTML_APP。
 #    - PART 9/9       ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
 #                       /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
 #
@@ -25,9 +27,12 @@
 #
 # 三、三大模式與 Google Sheets 數據分流規則
 # ------------------------------------------------------------------------------
-# 1. 📝 Record 模式：
+# 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
 #    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示預覽確認卡片（✅ Confirm / 🗑️ Cancel）再正式入表。
 #    - 預覽與寫入直接顯示五大實際分頁名稱：intake、accounting、medical record、skin care、Inventory。
+#    - 每日進度分析（📊 Daily Analysis / 「進度分析」）：自動將 Google Sheets 的 ISO UTC 時間戳轉為香港時區
+#      （UTC+8）加總今日蛋白質、鐵質、水量與熱量，並結合 medical record 最新體重（排除去脂體重）與驗血指標動態
+#      調整目標，每行顯示「已攝取/目標單位, 欠剩餘單位」。
 #    - 營養估算：凡食物或飲品必須根據香港常見份量主動合理估算蛋白質（g）、鐵質（mg）、水量（ml）
 #      與卡路里（kcal），不可全填 0；純喝水僅記 intake。
 #    - 出入庫規則：Inventory 僅在明確提及「入庫」（正數）或「出庫」（負數）時才觸發並計算最新餘數；
@@ -37,20 +42,23 @@
 #    - 純過渡極速辨識通道（支援一鍵複製），對話與圖片絕不寫入 chat_logs，且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
 # 3. 💬 Consultant 與自訂 Project：
 #    - 啟用 Google 聯網搜尋（Consultant 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
+#    - 傾計原則：背景統計僅作暗中參考，除非用戶主動問起今日進度或欠幾多，否則不在對話中主動報出營養缺口數字。
 #
 # 四、前端 UI/UX 保留項目
 # ------------------------------------------------------------------------------
-# 1. 全平台自適應深色介面（適配 Phone / Tablet / Desktop，960px 居中殼層），全系統選中標籤統一採用
-#    焦糖琥珀色（#9a5b13），三行標籤/按鈕等高對齊。
+# 1. 手機螢幕嚴格適配：採用 height: 100dvh; position: fixed; inset: 0 貼齊手機實際可視高度，上下導航列與
+#    輸入列固定不隨對話捲動消失（env(safe-area-inset-bottom) 安全間距），並適配 Tablet / Desktop。
 # 2. 第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt；第二行配置 ➕ Project 管理彈窗
 #    （新建、改名、刪除）＋ 自訂 Project（配 Close Project 暫時收起與 Clear Project 徹底刪除雙掣）。
-# 3. 訊息氣泡右下角顯示本地 HH:MM 時間戳；前端圖片自動壓縮上傳；發送請求配置 55 秒 AbortController 超時保護。
+# 3. 訊息氣泡右下角顯示本地 HH:MM 時間戳；前端圖片自動壓縮上傳；初始連線與發送請求配置即時跳秒計時（0s, 1s...）
+#    及 55 秒 AbortController 超時保護。
+# 4. PWA 桌面圖示（/icon.png）：奶油暖米白底（#FFFBEB）配暖琥珀焦糖金閃亮五角星（#D97706），支援全螢幕獨立視窗開啟。
 #
 # 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
 # ------------------------------------------------------------------------------
 # 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
 #    依賴套件（requirements.txt）：flask, google-genai, requests, pytz。
-#    免費版閒置約 15 分鐘會休眠，冷啟動喚醒需約 20-50 秒（前端已配 55 秒超時保護）。
+#    免費版閒置約 15 分鐘會休眠，冷啟動喚醒需約 20-50 秒（建議搭配 UptimeRobot 每 5 分鐘 Ping 根目錄 / 保持清醒）。
 # 2. 必填環境變數（Render -> Environment Variables）：
 #    - GEMINI_API_KEY   ：Google Gemini API 金鑰
 #    - GAS_WEBAPP_URL   ：Google Apps Script 部署為「網頁應用程式」的執行網址（權限：所有人 Anyone）
@@ -617,7 +625,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
 
 
 # === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、強制營養估算Prompt，不寫入chat_logs）
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、進度分析觸發與營養估算Prompt）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -645,7 +653,7 @@ def process_message(user_id, text, imgs, proj):
         PENDING_RECORDS.pop(user_id, None)
         return "🗑️ 已取消剛才的預覽紀錄。"
 
-    if "蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in clean_txt.lower()):
+    if "進度分析" in clean_txt or ("蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in clean_txt.lower())):
         return handle_daily_analysis(sh)
 
     if "存貨" in clean_txt or "inventory" in clean_txt.lower():
