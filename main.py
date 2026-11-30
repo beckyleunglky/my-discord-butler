@@ -815,10 +815,8 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
-
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（統一焦糖琥珀色系氣泡與發送按鈕、上下固定列100%滿版、適配Phone/Tablet/Desktop）
+# 【功能備註】前端網頁結構與全平台自適應介面（底部三層：統計查詢列、相機/相冊/Copy/確認取消操作列、純文字輸入列）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -836,20 +834,23 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 #fixedTabs .tab{flex:1;min-width:0;padding:0 4px}
 #projTabs{flex-wrap:wrap}
 .tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(11.5px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
-.tab:hover,.chip:hover{filter:brightness(1.12)}
+.tab:hover,.chip:hover,.ico-btn:hover{filter:brightness(1.12)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
 .tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border:1px solid #d97706 !important;font-weight:600}
 .tab.add{background:#334155;color:#f8fafc;border:1px solid #475569;font-weight:600}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:clamp(12px,2dvh,20px);display:flex;flex-direction:column;gap:10px}
 .msg{max-width:84%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:clamp(14.5px,1.9dvh,16px);word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;border:1px solid #334155}
-.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px) 4px;background:#1e293b;border-top:1px solid #334155}
+.bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:clamp(6px,0.9dvh,10px) clamp(8px,1.5vw,16px) 2px;background:#1e293b;border-top:1px solid #334155}
+.act-bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:clamp(5px,1vw,10px);padding:6px clamp(8px,1.5vw,16px) 4px;background:#1e293b;align-items:center}
+.act-bar.top-bd{border-top:1px solid #334155}
+.act-btns{flex:1;min-width:0;display:flex;gap:clamp(5px,1vw,10px)}
 .chip{flex:1;min-width:0;padding:0 4px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis}
 .chip.danger{background:#991b1b;color:#fff}
 .chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
-.inp{flex-shrink:0;width:100%;display:flex;gap:clamp(6px,1.2vw,12px);padding:6px clamp(8px,1.5vw,16px) calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
-.ico-btn{height:clamp(38px,5dvh,46px);padding:0 clamp(9px,1.4vw,14px);font-size:clamp(19px,2.5dvh,22px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:14px}
-.badge{position:absolute;top:-5px;right:-5px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
+.inp{flex-shrink:0;width:100%;display:flex;gap:clamp(6px,1.2vw,12px);padding:4px clamp(8px,1.5vw,16px) calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+.ico-btn{height:clamp(30px,4.2dvh,42px);padding:0 clamp(10px,1.5vw,14px);font-size:clamp(15px,2dvh,18px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#f8fafc}
+.badge{position:absolute;top:-5px;right:-4px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
 input[type=text]{flex:1;min-width:0;height:clamp(38px,5dvh,46px);padding:0 15px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:clamp(14.5px,1.9dvh,16px)}
 button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer;transition:filter .15s}
 button.send:hover{filter:brightness(1.12)}
@@ -872,9 +873,12 @@ button.send:hover{filter:brightness(1.12)}
 </div>
 <div id="chat"><div class="msg b">⏳ 正在連線並同步雲端數據...</div></div>
 <div class="bar" id="chips"></div>
-<div class="inp">
+<div class="act-bar top-bd" id="actBar">
   <label class="ico-btn" title="直接影相">📸<input type="file" id="cam" accept="image/*" capture="environment" hidden onchange="handleCam(this)"></label>
   <label class="ico-btn" title="從相冊選擇">🖼️<span class="badge" id="imgBadge">0</span><input type="file" id="imgs" accept="image/*" multiple hidden onchange="updateImgBadge()"></label>
+  <div class="act-btns" id="actBtns"></div>
+</div>
+<div class="inp">
   <input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
   <button class="send" id="sendBtn" onclick="sendMsg()">發送</button>
 </div>
@@ -887,6 +891,9 @@ button.send:hover{filter:brightness(1.12)}
 </div>
 """
 # === [PART 6/9] END ===
+
+
+
 
 
 
@@ -1131,7 +1138,7 @@ function openProjectManager(){
 
 
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：頂列含Copy四掣、Record七大順序快捷掣、Close/Clear雙掣與無彈窗靜音複製）
+# 【功能備註】前端核心引擎（C段：頂列三掣、Record查詢列與相機/相冊/Copy/Confirm/Cancel操作列、無彈窗靜音複製）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1196,8 +1203,9 @@ async function loadAll(keepCur = false){
     stopLoadTick();
     let reason = e.name === "AbortError" ? "連線超過 25 秒（後端或 Google Sheets 喚醒中）" : e.message;
     loadBubble.innerText = "⚠️ 載入失敗：" + reason;
-    let bar = document.getElementById("chips");
+    let bar = document.getElementById("chips"), actBar = document.getElementById("actBar");
     if(bar){ bar.style.display = "flex"; bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重新連線", () => loadAll(false), "ok")); }
+    if(actBar) actBar.classList.remove("top-bd");
   }
 }
 
@@ -1216,12 +1224,6 @@ function renderTabs(){
       fixedBox.appendChild(b);
     }
   });
-  let cpBtn = document.createElement("button");
-  cpBtn.className = "tab";
-  cpBtn.innerText = "📋 Copy";
-  cpBtn.onclick = (e) => copyLastBotMsg(e.currentTarget);
-  fixedBox.appendChild(cpBtn);
-
   let add = document.createElement("button");
   add.className = "tab add";
   add.innerText = "➕ Project";
@@ -1246,9 +1248,10 @@ function makeChip(label, onclickFn, extraClass){
 }
 
 function renderChat(){
-  let p = getProj(curId) || getProj("record"), c = document.getElementById("chat"), bar = document.getElementById("chips");
+  let p = getProj(curId) || getProj("record"), c = document.getElementById("chat");
+  let bar = document.getElementById("chips"), actBar = document.getElementById("actBar"), actBtns = document.getElementById("actBtns");
   if(!p) return;
-  c.innerHTML = ""; bar.innerHTML = "";
+  c.innerHTML = ""; bar.innerHTML = ""; actBtns.innerHTML = "";
   let welcome = "";
   if(p.id === "record") welcome = "👋 Record 模式";
   else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式";
@@ -1260,24 +1263,31 @@ function renderChat(){
 
   if(p.id === "record"){
     bar.style.display = "flex";
+    actBar.classList.remove("top-bd");
     bar.appendChild(makeChip("🥗 Diet", () => quick("Diet"), ""));
     bar.appendChild(makeChip("🩺 Body", () => quick("Body"), ""));
     bar.appendChild(makeChip("💸 Expense", () => quick("Expense"), ""));
     bar.appendChild(makeChip("✨ Skin", () => quick("Skin"), ""));
     bar.appendChild(makeChip("📦 Inventory", () => quick("Inventory"), ""));
-    bar.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
-    bar.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
+    actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
+    actBtns.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
+    actBtns.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
   } else if(p.id === "ocr"){
-    bar.style.display = "flex";
-    bar.appendChild(makeChip("📋 複製最新結果", copyLastBotMsg, "ok"));
-    bar.appendChild(makeChip("🧹 清空畫面", () => { p.msgs = []; renderChat(); }, ""));
+    bar.style.display = "none";
+    actBar.classList.add("top-bd");
+    actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, "ok"));
+    actBtns.appendChild(makeChip("🧹 清空畫面", () => { p.msgs = []; renderChat(); }, ""));
   } else if(p.id === "advisor"){
     bar.style.display = "none";
+    actBar.classList.add("top-bd");
+    actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
   } else {
-    bar.style.display = "flex";
-    bar.appendChild(makeChip("📁 Close Project", closeCurrentProject, ""));
-    bar.appendChild(makeChip("🗑️ Clear Project", clearCurrentProject, "danger"));
-    bar.appendChild(makeChip("📝 總結重點", () => quick("總結我哋剛才傾嘅重點"), ""));
+    bar.style.display = "none";
+    actBar.classList.add("top-bd");
+    actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
+    actBtns.appendChild(makeChip("📁 Close", closeCurrentProject, ""));
+    actBtns.appendChild(makeChip("🗑️ Clear", clearCurrentProject, "danger"));
+    actBtns.appendChild(makeChip("📝 總結", () => quick("總結我哋剛才傾嘅重點"), ""));
   }
 }
 
@@ -1313,6 +1323,8 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
+
+
 
 
 
