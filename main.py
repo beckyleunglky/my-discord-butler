@@ -361,23 +361,63 @@ def build_sheets_context(sh):
 
 
 
+
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度（精準對齊intake 7欄索引與單位）、專屬 Image to Txt 極速過渡 OCR、Consultant 聯網問答
+# 【功能備註】Daily Analysis 四行精簡進度（全相容日期格式＋動態體重/驗血目標＋單位補全）、專屬 Image to Txt 極速過渡 OCR、Consultant 聯網問答
 def _norm_d_str(val):
     s = str(val).strip()
-    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
-    return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else s
+    m1 = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
+    if m1:
+        return f"{m1.group(1)}-{int(m1.group(2)):02d}-{int(m1.group(3)):02d}"
+    m2 = re.search(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", s)
+    if m2:
+        a, b, y = int(m2.group(1)), int(m2.group(2)), m2.group(3)
+        if a > 12:
+            return f"{y}-{b:02d}-{a:02d}"
+        return f"{y}-{a:02d}-{b:02d}"
+    return s
+
+def _calc_smart_targets(sh):
+    t_p, t_fe, t_w, t_kcal = get_daily_targets(sh)
+    ws_med = get_ws_ci(sh, "medical record")
+    if not ws_med:
+        return t_p, t_fe, t_w, t_kcal
+    weight = None
+    low_hb = False
+    for r in reversed(ws_med.get_all_values()[1:]):
+        if len(r) < 4:
+            continue
+        item_low = col_val(r, 2).lower()
+        val_num = safe_float(col_val(r, 3))
+        if weight is None and item_low in ("體重", "weight", "體重(kg)", "body weight") and 30.0 <= val_num <= 250.0:
+            weight = val_num
+        if any(k in item_low for k in ("haemoglobin", "hemoglobin", "血紅素", "血色素", "hb")) and 0 < val_num < 11.7:
+            low_hb = True
+    if weight:
+        t_p = round(weight * 1.6, 1)
+        t_kcal = round(weight * 28.0, 0)
+    if low_hb:
+        t_fe = 20.0
+    return t_p, t_fe, t_w, t_kcal
 
 def handle_daily_analysis(sh):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     today_str = hk_now.strftime("%Y-%m-%d")
     ws = get_ws_ci(sh, "intake")
     p_tot = fe_tot = w_tot = kcal_tot = 0.0
+    matched_cnt = 0
+    last_row_preview = ""
     if ws:
         rows = ws.get_all_values()
+        if len(rows) > 1:
+            last_row_preview = f"最後一列日期:{col_val(rows[-1], 0)}"
         for r in rows[1:]:
-            if not r or _norm_d_str(col_val(r, 0)) != today_str:
+            if not r:
                 continue
+            d_norm = _norm_d_str(col_val(r, 0))
+            if d_norm != today_str and today_str not in str(col_val(r, 0)):
+                continue
+            matched_cnt += 1
             p_tot += safe_float(col_val(r, 4))
             fe_tot += safe_float(col_val(r, 5))
             kcal_tot += safe_float(col_val(r, 6))
@@ -386,7 +426,7 @@ def handle_daily_analysis(sh):
             if "ml" in portion_str or "水" in food_str:
                 w_tot += safe_float(portion_str)
 
-    t_p, t_fe, t_w, t_kcal = get_daily_targets(sh)
+    t_p, t_fe, t_w, t_kcal = _calc_smart_targets(sh)
 
     def fmt_line(name, cur, tgt, unit):
         cur_s = f"{cur:g}"
@@ -395,13 +435,16 @@ def handle_daily_analysis(sh):
         diff_s = f"{diff:g}{unit}" if diff > 0 else f"0{unit}（已達標 ✅）"
         return f"{name}: {cur_s}/{tgt_s}{unit}, 欠{diff_s}"
 
-    return (
+    res = (
         f"📊 今日攝取進度（{today_str}）：\n"
         + fmt_line("蛋白質", round(p_tot, 1), t_p, "g") + "\n"
         + fmt_line("鐵質", round(fe_tot, 1), t_fe, "mg") + "\n"
         + fmt_line("水量", round(w_tot, 0), t_w, "ml") + "\n"
         + fmt_line("熱量", round(kcal_tot, 0), t_kcal, "kcal")
     )
+    if matched_cnt == 0:
+        res += f"\n（🔍 診斷：表={ws.title if ws else '無'}，{last_row_preview}）"
+    return res
 
 def handle_ocr_mode(text, imgs, ts_str):
     if not imgs:
@@ -452,6 +495,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4/9] END ===
+
 
 
 
