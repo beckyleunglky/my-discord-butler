@@ -499,9 +499,6 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 # === [PART 4C/9] END ===
 
 
-
-
-
 # === [PART 5A/9] START ===
 # 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：修正Inventory欄位索引、庫存餘數計算與正式寫入Google Sheets）
 PENDING_RECORDS = {}
@@ -618,11 +615,88 @@ def commit_pending_to_sheets(sh, data, hk_now):
 # === [PART 5A/9] END ===
 
 
+# === [PART 5A2/9] START ===
+# 【功能備註】Record 零AI消耗三大快速查詢（Body最新日期指標、Expense當月分類與付款總數、Skin近7日使用與最後2次膚況）
+from datetime import timedelta
+
+def handle_body_query(sh):
+    ws = get_ws_ci(sh, "medical record")
+    if not ws:
+        return "🩺 目前 medical record 尚無紀錄。"
+    valid = []
+    for r in ws.get_all_values()[1:]:
+        if len(r) < 4:
+            continue
+        d_s = _norm_d_str(col_val(r, 0))
+        if d_s:
+            valid.append((d_s, col_val(r, 1), col_val(r, 2), col_val(r, 3)))
+    if not valid:
+        return "🩺 目前 medical record 尚無有效紀錄。"
+    latest_d = max(x[0] for x in valid)
+    lines = [f"🩺 最新身體紀錄（{latest_d}）："]
+    for d_s, cat, item, val in valid:
+        if d_s == latest_d:
+            lines.append(f"• [{cat}] {item}：{val}")
+    return "\n".join(lines)
+
+def handle_expense_query(sh, hk_now):
+    ws = get_ws_ci(sh, "accounting")
+    ym = hk_now.strftime("%Y-%m")
+    if not ws:
+        return f"💸 目前 accounting 尚無 {ym} 的消費紀錄。"
+    cat_sum, pay_sum, total_all = {}, {}, 0.0
+    for r in ws.get_all_values()[1:]:
+        if len(r) < 6:
+            continue
+        d_s = _norm_d_str(col_val(r, 0))
+        if not d_s.startswith(ym):
+            continue
+        cat = col_val(r, 1) or "其他"
+        amt = safe_float(col_val(r, 5))
+        pay = col_val(r, 6) or "未填寫"
+        total_all = round(total_all + amt, 2)
+        cat_sum[cat] = round(cat_sum.get(cat, 0.0) + amt, 2)
+        pay_sum[pay] = round(pay_sum.get(pay, 0.0) + amt, 2)
+    if total_all == 0 and not cat_sum:
+        return f"💸 本月（{ym}）暫無消費紀錄。"
+    lines = [f"💸 本月開支總結（{ym}｜合共 ${total_all:g}）：", "【按分類】"]
+    for k, v in sorted(cat_sum.items(), key=lambda x: -x[1]):
+        lines.append(f"• {k}：${v:g}")
+    lines.append("【按付款方式】")
+    for k, v in sorted(pay_sum.items(), key=lambda x: -x[1]):
+        lines.append(f"• {k}：${v:g}")
+    return "\n".join(lines)
+
+def handle_skin_query(sh, hk_now):
+    ws = get_ws_ci(sh, "skin care")
+    if not ws:
+        return "✨ 目前 skin care 尚無紀錄。"
+    cutoff = (hk_now - timedelta(days=6)).strftime("%Y-%m-%d")
+    recent_use, cond_list = [], []
+    for r in ws.get_all_values()[1:]:
+        if len(r) < 2:
+            continue
+        d_s = _norm_d_str(col_val(r, 0))
+        per = col_val(r, 1)
+        prod = col_val(r, 2)
+        dev = col_val(r, 3)
+        cond = col_val(r, 4)
+        if d_s >= cutoff and (prod or dev):
+            parts = [x for x in (prod, f"儀器:{dev}" if dev else "") if x]
+            recent_use.append(f"• {d_s}（{per}）：{' | '.join(parts)}")
+        if cond:
+            cond_list.append(f"• {d_s}（{per}）：{cond}")
+    lines = ["✨ 最近 7 日護膚使用紀錄："]
+    lines.extend(recent_use if recent_use else ["• （近 7 日暫無產品或美容儀紀錄）"])
+    lines.append("\n🔍 最後 2 次膚況紀錄：")
+    lines.extend(cond_list[-2:] if cond_list else ["• （暫無膚況摘要紀錄）"])
+    return "\n".join(lines)
+# === [PART 5A2/9] END ===
 
 
 
 # === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、進度分析觸發與營養估算Prompt）
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消、五大查詢直出與營養估算Prompt）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -639,7 +713,8 @@ def process_message(user_id, text, imgs, proj):
     if mode != "record":
         return handle_consultant_mode(sh, clean_txt, imgs or [], proj, ts_str)
 
-    if clean_txt.lower() in ("ok", "confirm", "確認", "好", "係", "入表"):
+    low_cmd = clean_txt.lower()
+    if low_cmd in ("ok", "confirm", "確認", "好", "係", "入表"):
         pending = PENDING_RECORDS.pop(user_id, None)
         if not pending:
             return "⚠️ 目前沒有待確認的預覽紀錄。"
@@ -650,10 +725,15 @@ def process_message(user_id, text, imgs, proj):
         PENDING_RECORDS.pop(user_id, None)
         return "🗑️ 已取消剛才的預覽紀錄。"
 
-    if "進度分析" in clean_txt or ("蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in clean_txt.lower())):
+    if low_cmd in ("diet", "進度分析") or ("蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in low_cmd)):
         return handle_daily_analysis(sh)
-
-    if "存貨" in clean_txt or "inventory" in clean_txt.lower():
+    if low_cmd in ("body", "查體脂", "查體重", "查身體"):
+        return handle_body_query(sh)
+    if low_cmd in ("expense", "查消費", "本月開支"):
+        return handle_expense_query(sh, hk_now)
+    if low_cmd in ("skin", "查護膚"):
+        return handle_skin_query(sh, hk_now)
+    if "存貨" in clean_txt or "inventory" in low_cmd:
         return handle_inventory_query(sh)
 
     prompt = (
@@ -675,6 +755,9 @@ def process_message(user_id, text, imgs, proj):
         "7. 若無該類別紀錄，回傳空陣列 []。"
     )
 # === [PART 5B/9] END ===
+
+
+
 
 
 # === [PART 5C/9] START ===
@@ -1046,7 +1129,7 @@ function openProjectManager(){
 
 
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步loadAll跳秒計時、無彈窗靜音複製與自動隱藏空快捷列）
+# 【功能備註】前端核心引擎（C段：Close/Clear雙掣、雲端同步跳秒計時、Record七大順序快捷掣、無彈窗靜音複製）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1169,10 +1252,13 @@ function renderChat(){
 
   if(p.id === "record"){
     bar.style.display = "flex";
+    bar.appendChild(makeChip("🥗 Diet", () => quick("Diet"), ""));
+    bar.appendChild(makeChip("🩺 Body", () => quick("Body"), ""));
+    bar.appendChild(makeChip("💸 Expense", () => quick("Expense"), ""));
+    bar.appendChild(makeChip("✨ Skin", () => quick("Skin"), ""));
+    bar.appendChild(makeChip("📦 Inventory", () => quick("Inventory"), ""));
     bar.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
     bar.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
-    bar.appendChild(makeChip("📊 Daily Analysis", () => quick("進度分析"), ""));
-    bar.appendChild(makeChip("📦 Inventory", () => quick("仲有幾多存貨？"), ""));
   } else if(p.id === "ocr"){
     bar.style.display = "flex";
     bar.appendChild(makeChip("📋 複製最新結果", copyLastBotMsg, "ok"));
@@ -1218,6 +1304,7 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
+
 
 
 
