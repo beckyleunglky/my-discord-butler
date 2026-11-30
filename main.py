@@ -371,7 +371,7 @@ def build_sheets_context(sh):
 
 
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度（支援ISO UTC+8香港時區轉換＋動態體重/驗血目標＋單位補全）、專屬 Image to Txt 極速過渡 OCR、Consultant 聯網問答
+# 【功能備註】Daily Analysis 四行精簡進度（支援全格式日期與JS日期字串＋動態體重/驗血目標＋單位補全）、OCR、Consultant 聯網問答
 def _norm_d_str(val):
     s = str(val).strip()
     if "T" in s and s.endswith("Z"):
@@ -386,9 +386,11 @@ def _norm_d_str(val):
     m2 = re.search(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", s)
     if m2:
         a, b, y = int(m2.group(1)), int(m2.group(2)), m2.group(3)
-        if a > 12:
-            return f"{y}-{b:02d}-{a:02d}"
-        return f"{y}-{a:02d}-{b:02d}"
+        return f"{y}-{b:02d}-{a:02d}" if a > 12 else f"{y}-{a:02d}-{b:02d}"
+    m3 = re.search(r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})", s, re.I)
+    if m3:
+        months = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+        return f"{m3.group(3)}-{months[m3.group(1).lower()]:02d}-{int(m3.group(2)):02d}"
     return s
 
 def _calc_smart_targets(sh):
@@ -419,8 +421,11 @@ def handle_daily_analysis(sh):
     today_str = hk_now.strftime("%Y-%m-%d")
     ws = get_ws_ci(sh, "intake")
     p_tot = fe_tot = w_tot = kcal_tot = 0.0
+    last_raw = ""
     if ws:
         rows = ws.get_all_values()
+        if len(rows) > 1:
+            last_raw = str(rows[-1])
         for r in rows[1:]:
             if not r:
                 continue
@@ -443,13 +448,16 @@ def handle_daily_analysis(sh):
         diff_s = f"{diff:g}{unit}" if diff > 0 else f"0{unit}（已達標 ✅）"
         return f"{name}: {cur_s}/{tgt_s}{unit}, 欠{diff_s}"
 
-    return (
+    res = (
         f"📊 今日攝取進度（{today_str}）：\n"
         + fmt_line("蛋白質", round(p_tot, 1), t_p, "g") + "\n"
         + fmt_line("鐵質", round(fe_tot, 1), t_fe, "mg") + "\n"
         + fmt_line("水量", round(w_tot, 0), t_w, "ml") + "\n"
         + fmt_line("熱量", round(kcal_tot, 0), t_kcal, "kcal")
     )
+    if p_tot == 0 and fe_tot == 0 and w_tot == 0 and kcal_tot == 0 and last_raw:
+        res += f"\n（最後一列：{last_raw}）"
+    return res
 
 def handle_ocr_mode(text, imgs, ts_str):
     if not imgs:
@@ -500,6 +508,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
 # === [PART 4/9] END ===
+
 
 
 
