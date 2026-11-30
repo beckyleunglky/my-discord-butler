@@ -363,9 +363,15 @@ def build_sheets_context(sh):
 
 
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度（全相容日期格式＋動態體重/驗血目標＋單位補全）、專屬 Image to Txt 極速過渡 OCR、Consultant 聯網問答
+# 【功能備註】Daily Analysis 四行精簡進度（支援ISO UTC+8香港時區轉換＋動態體重/驗血目標＋單位補全）、專屬 Image to Txt 極速過渡 OCR、Consultant 聯網問答
 def _norm_d_str(val):
     s = str(val).strip()
+    if "T" in s and s.endswith("Z"):
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00")) + timedelta(hours=8)
+            return dt.strftime("%Y-%m-%d")
+        except Exception:
+            pass
     m1 = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
     if m1:
         return f"{m1.group(1)}-{int(m1.group(2)):02d}-{int(m1.group(3)):02d}"
@@ -405,19 +411,13 @@ def handle_daily_analysis(sh):
     today_str = hk_now.strftime("%Y-%m-%d")
     ws = get_ws_ci(sh, "intake")
     p_tot = fe_tot = w_tot = kcal_tot = 0.0
-    matched_cnt = 0
-    last_row_preview = ""
     if ws:
         rows = ws.get_all_values()
-        if len(rows) > 1:
-            last_row_preview = f"最後一列日期:{col_val(rows[-1], 0)}"
         for r in rows[1:]:
             if not r:
                 continue
-            d_norm = _norm_d_str(col_val(r, 0))
-            if d_norm != today_str and today_str not in str(col_val(r, 0)):
+            if _norm_d_str(col_val(r, 0)) != today_str:
                 continue
-            matched_cnt += 1
             p_tot += safe_float(col_val(r, 4))
             fe_tot += safe_float(col_val(r, 5))
             kcal_tot += safe_float(col_val(r, 6))
@@ -435,16 +435,13 @@ def handle_daily_analysis(sh):
         diff_s = f"{diff:g}{unit}" if diff > 0 else f"0{unit}（已達標 ✅）"
         return f"{name}: {cur_s}/{tgt_s}{unit}, 欠{diff_s}"
 
-    res = (
+    return (
         f"📊 今日攝取進度（{today_str}）：\n"
         + fmt_line("蛋白質", round(p_tot, 1), t_p, "g") + "\n"
         + fmt_line("鐵質", round(fe_tot, 1), t_fe, "mg") + "\n"
         + fmt_line("水量", round(w_tot, 0), t_w, "ml") + "\n"
         + fmt_line("熱量", round(kcal_tot, 0), t_kcal, "kcal")
     )
-    if matched_cnt == 0:
-        res += f"\n（🔍 診斷：表={ws.title if ws else '無'}，{last_row_preview}）"
-    return res
 
 def handle_ocr_mode(text, imgs, ts_str):
     if not imgs:
@@ -500,7 +497,6 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
 
 
-
 # === [PART 5A/9] START ===
 # 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：修正Inventory欄位索引、庫存餘數計算與正式寫入Google Sheets）
 PENDING_RECORDS = {}
@@ -514,10 +510,10 @@ def get_inventory_balances(sh):
     for r in rows[1:]:
         if len(r) < 3:
             continue
-        item = str(r).strip()
+        item = col_val(r, 1)
         if not item:
             continue
-        qty = safe_float(r)
+        qty = safe_float(col_val(r, 2))
         balances[item] = round(balances.get(item, 0.0) + qty, 2)
     return balances
 
@@ -618,6 +614,8 @@ def commit_pending_to_sheets(sh, data, hk_now):
 
 
 
+
+
 # === [PART 5B/9] START ===
 # 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消指令、強制營養估算Prompt，不寫入chat_logs）
 def process_message(user_id, text, imgs, proj):
@@ -681,7 +679,7 @@ def process_message(user_id, text, imgs, proj):
 # 【功能備註】Record 多模態解析執行與實際分頁預覽卡片生成（C段：修正圖片base64解碼、呼叫Gemini並生成五大分頁預覽）
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
     for img_b64 in (imgs or []):
-        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
@@ -728,6 +726,7 @@ def process_message(user_id, text, imgs, proj):
 
     return "\n".join(preview)
 # === [PART 5C/9] END ===
+
 
 
 
@@ -1169,7 +1168,7 @@ function renderChat(){
   if(p.id === "record"){
     bar.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
     bar.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
-    bar.appendChild(makeChip("📊 Daily Analysis", () => quick("蛋白質進度分析"), ""));
+    bar.appendChild(makeChip("📊 Daily Analysis", () => quick("進度分析"), ""));
     bar.appendChild(makeChip("📦 Inventory", () => quick("仲有幾多存貨？"), ""));
   } else if(p.id === "ocr"){
     bar.appendChild(makeChip("📋 複製最新結果", copyLastBotMsg, "ok"));
@@ -1203,6 +1202,7 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7C/9] END ===
+
 
 
 
