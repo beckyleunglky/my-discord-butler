@@ -369,18 +369,16 @@ def build_sheets_context(sh):
 
 
 
-
 # === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度（全版本Python兼容ISO UTC+8日期轉換＋動態體重/驗血目標＋完整單位）、OCR、Consultant 聯網問答
+# 【功能備註】Daily Analysis 四行精簡進度（獨立導入timedelta確保ISO UTC+8轉換100%生效＋動態體重/驗血目標＋完整單位）、OCR、Consultant 聯網問答
+from datetime import timedelta
+
 def _norm_d_str(val):
     s = str(val).strip()
     m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
     if m_iso:
-        try:
-            dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
-            return dt.strftime("%Y-%m-%d")
-        except Exception:
-            pass
+        dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
+        return dt.strftime("%Y-%m-%d")
     m1 = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
     if m1:
         return f"{m1.group(1)}-{int(m1.group(2)):02d}-{int(m1.group(3)):02d}"
@@ -467,7 +465,7 @@ def handle_ocr_mode(text, imgs, ts_str):
 
     parts = [prompt]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     return call_gemini_smart(parts, use_search=False, json_mode=False).strip()
@@ -496,7 +494,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
     parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"]
     for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1) if "," in img_b64 else img_b64
+        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
         parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
 
     rep = call_gemini_smart(parts, use_search=True, json_mode=False).strip()
