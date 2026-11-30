@@ -4,27 +4,29 @@
 #
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
-# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 60-80 行必須按功能拆分為多段
-#    （如 PART 5A/9、PART 5B/9、PART 5C/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
+# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
+#    （如 PART 4A/4B/4C/9、PART 5A/5B/5C/5D/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
 #    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字。
-# 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立版本供直接覆蓋，絕不省略行數。
+# 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（無 PART 8）：
-#    - PART 1/9       ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
-#    - PART 2A & 2B/9 ：零硬編碼動態模型抓取與智慧呼叫引擎。
-#    - PART 3/9       ：雲端專案與 chat_logs 6 欄資料庫操作。
-#    - PART 4/9       ：Daily Analysis 四行進度（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標、
-#                       完整單位）、Image to Txt 極速過渡 OCR、Consultant 聯網問答。
-#    - PART 5A/5B/5C/9：Record 庫存餘數計算、多模態結構化解析（支援「進度分析」指令）與五大分頁預覽入表。
-#    - PART 6/9       ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕且上下列固定不隨捲動消失）。
-#    - PART 7A/7B/7C/9：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 動態跳秒計時），拼合 HTML_APP。
-#    - PART 9/9       ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
-#                       /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
+#    - PART 1/9          ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
+#    - PART 2A & 2B/9    ：零硬編碼動態模型抓取與智慧呼叫引擎。
+#    - PART 3/9          ：雲端專案與 chat_logs 6 欄資料庫操作。
+#    - PART 4A/4B/4C/9   ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
+#                          新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
+#    - PART 5A/5B/5C/5D/9：Record 庫存餘數計算、多模態結構化解析（支援「進度分析」指令）與五大分頁預覽入表。
+#    - PART 6/9          ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕且上下列固定不隨捲動消失）。
+#    - PART 7A/7B/7C/9   ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 動態跳秒計時），拼合 HTML_APP。
+#    - PART 9/9          ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
+#                          /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
 #
-# 二、AI 模型與效能紀律
+# 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
 # 1. 零硬編碼模型版本：必須保留 client.models.list() 動態過濾預覽/實驗版，優先選用正式版
 #    Flash-Lite / Flash 模型，配置超時與自動降級重試，絕不寫死模型版本號或加入多餘試錯迴圈。
+# 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
+#    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
 #
 # 三、三大模式與 Google Sheets 數據分流規則
 # ------------------------------------------------------------------------------
@@ -77,7 +79,6 @@
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
-
 
 
 
@@ -367,10 +368,8 @@ def build_sheets_context(sh):
     return "\n".join(lines)
 # === [PART 3/9] END ===
 
-
-
-# === [PART 4/9] START ===
-# 【功能備註】Daily Analysis 四行精簡進度（獨立導入timedelta確保ISO UTC+8轉換100%生效＋動態體重/驗血目標＋完整單位）、OCR、Consultant 聯網問答
+# === [PART 4A/9] START ===
+# 【功能備註】Daily Analysis 日期UTC+8標準化與體重/驗血動態目標計算
 from datetime import timedelta
 
 def _norm_d_str(val):
@@ -382,14 +381,6 @@ def _norm_d_str(val):
     m1 = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
     if m1:
         return f"{m1.group(1)}-{int(m1.group(2)):02d}-{int(m1.group(3)):02d}"
-    m2 = re.search(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})", s)
-    if m2:
-        a, b, y = int(m2.group(1)), int(m2.group(2)), m2.group(3)
-        return f"{y}-{b:02d}-{a:02d}" if a > 12 else f"{y}-{a:02d}-{b:02d}"
-    m3 = re.search(r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{4})", s, re.I)
-    if m3:
-        months = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
-        return f"{m3.group(3)}-{months[m3.group(1).lower()]:02d}-{int(m3.group(2)):02d}"
     return s
 
 def _calc_smart_targets(sh):
@@ -397,8 +388,7 @@ def _calc_smart_targets(sh):
     ws_med = get_ws_ci(sh, "medical record")
     if not ws_med:
         return t_p, t_fe, t_w, t_kcal
-    weight = None
-    low_hb = False
+    weight, low_hb = None, False
     for r in reversed(ws_med.get_all_values()[1:]):
         if len(r) < 4:
             continue
@@ -409,11 +399,18 @@ def _calc_smart_targets(sh):
         if any(k in item_low for k in ("haemoglobin", "hemoglobin", "血紅素", "血色素", "hb")) and 0 < val_num < 11.7:
             low_hb = True
     if weight:
-        t_p = round(weight * 1.6, 1)
-        t_kcal = round(weight * 28.0, 0)
+        t_p, t_kcal = round(weight * 1.6, 1), round(weight * 28.0, 0)
     if low_hb:
         t_fe = 20.0
     return t_p, t_fe, t_w, t_kcal
+# === [PART 4A/9] END ===
+
+
+# === [PART 4B/9] START ===
+# 【功能備註】今日四行攝取進度統計與新版SDK圖片Part封裝器
+def _b64_to_part(img_b64):
+    raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
+    return types.Part.from_bytes(data=base64.b64decode(raw_b64), mime_type="image/jpeg")
 
 def handle_daily_analysis(sh):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
@@ -421,28 +418,21 @@ def handle_daily_analysis(sh):
     ws = get_ws_ci(sh, "intake")
     p_tot = fe_tot = w_tot = kcal_tot = 0.0
     if ws:
-        rows = ws.get_all_values()
-        for r in rows[1:]:
-            if not r:
-                continue
-            if _norm_d_str(col_val(r, 0)) != today_str:
+        for r in ws.get_all_values()[1:]:
+            if not r or _norm_d_str(col_val(r, 0)) != today_str:
                 continue
             p_tot += safe_float(col_val(r, 4))
             fe_tot += safe_float(col_val(r, 5))
             kcal_tot += safe_float(col_val(r, 6))
             portion_str = col_val(r, 3).lower()
-            food_str = col_val(r, 2)
-            if "ml" in portion_str or "水" in food_str:
+            if "ml" in portion_str or "水" in col_val(r, 2):
                 w_tot += safe_float(portion_str)
 
     t_p, t_fe, t_w, t_kcal = _calc_smart_targets(sh)
-
     def fmt_line(name, cur, tgt, unit):
-        cur_s = f"{cur:g}"
-        tgt_s = f"{tgt:g}"
         diff = round(tgt - cur, 1)
         diff_s = f"{diff:g}{unit}" if diff > 0 else f"0{unit}（已達標 ✅）"
-        return f"{name}: {cur_s}/{tgt_s}{unit}, 欠{diff_s}"
+        return f"{name}: {cur:g}/{tgt:g}{unit}, 欠{diff_s}"
 
     return (
         f"📊 今日攝取進度（{today_str}）：\n"
@@ -451,7 +441,12 @@ def handle_daily_analysis(sh):
         + fmt_line("水量", round(w_tot, 0), t_w, "ml") + "\n"
         + fmt_line("熱量", round(kcal_tot, 0), t_kcal, "kcal")
     )
+# === [PART 4B/9] END ===
 
+
+
+# === [PART 4C/9] START ===
+# 【功能備註】Image to Txt 極速OCR與 Consultant 聯網問答（採用_b64_to_part標準圖片封裝）
 def handle_ocr_mode(text, imgs, ts_str):
     if not imgs:
         return "請先拍攝或選擇包含文字的圖片，我會立即為你準確提取文字。"
@@ -463,11 +458,7 @@ def handle_ocr_mode(text, imgs, ts_str):
     if text and text.strip() and text.strip() != "提取文字":
         prompt += f"\n補充要求：{text.strip()}"
 
-    parts = [prompt]
-    for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
-        parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
-
+    parts = [prompt] + [_b64_to_part(img_b64) for img_b64 in imgs]
     return call_gemini_smart(parts, use_search=False, json_mode=False).strip()
 
 def handle_consultant_mode(sh, text, imgs, proj, ts_str):
@@ -492,17 +483,11 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     if hist_txt:
         sys_msg += f"\n\n【近期對話紀錄】\n{hist_txt}"
 
-    parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"]
-    for img_b64 in imgs:
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
-        parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
-
+    parts = [f"{sys_msg}\n\n用戶最新訊息：{text}"] + [_b64_to_part(img_b64) for img_b64 in imgs]
     rep = call_gemini_smart(parts, use_search=True, json_mode=False).strip()
     save_chat_turn(pid, pname, persona, "b", rep, ts_str)
     return rep
-# === [PART 4/9] END ===
-
-
+# === [PART 4C/9] END ===
 
 
 
@@ -683,15 +668,9 @@ def process_message(user_id, text, imgs, proj):
 # === [PART 5B/9] END ===
 
 
-
-
-
 # === [PART 5C/9] START ===
-# 【功能備註】Record 多模態解析執行與實際分頁預覽卡片生成（C段：修正圖片base64解碼、呼叫Gemini並生成五大分頁預覽）
-    parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"]
-    for img_b64 in (imgs or []):
-        raw_b64 = img_b64.split(",", 1)[1] if "," in img_b64 else img_b64
-        parts.append({"mime_type": "image/jpeg", "data": base64.b64decode(raw_b64)})
+# 【功能備註】Record 多模態解析執行（採用_b64_to_part標準圖片封裝與JSON解析）
+    parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"] + [_b64_to_part(img_b64) for img_b64 in (imgs or [])]
 
     raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
     if raw_json.startswith("```"):
@@ -705,7 +684,11 @@ def process_message(user_id, text, imgs, proj):
     has_any = any(parsed.get(k) for k in ("intake", "accounting", "medical", "skincare", "inventory"))
     if not has_any:
         return "🤔 未偵測到可入表的飲食、消費、身體指標、護膚或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
+# === [PART 5C/9] END ===
 
+
+# === [PART 5D/9] START ===
+# 【功能備註】五大分頁預覽卡片生成（生成intake、accounting、medical record、skin care、Inventory預覽清單）
     PENDING_RECORDS[user_id] = parsed
     preview = ["📋 預覽確認（按「✅ Confirm」正式入表）："]
     for it in parsed.get("intake") or []:
@@ -736,7 +719,7 @@ def process_message(user_id, text, imgs, proj):
                 preview.append(f"• 📦 [Inventory] {iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
 
     return "\n".join(preview)
-# === [PART 5C/9] END ===
+# === [PART 5D/9] END ===
 
 
 
