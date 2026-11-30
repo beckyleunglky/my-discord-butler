@@ -5,21 +5,23 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
-#    （如 PART 4A/4B/4C/9、PART 5A/5B/5C/5D/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
-#    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字。
+#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5B/5C/5D/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
+#    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字（如 5A2）。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（無 PART 8）：
-#    - PART 1/9          ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
-#    - PART 2A & 2B/9    ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
-#    - PART 3/9          ：雲端專案與 chat_logs 6 欄資料庫操作。
-#    - PART 4A/4B/4C/9   ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
-#                          新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
-#    - PART 5A/5B/5C/5D/9：Record 庫存餘數計算、多模態結構化解析（支援「進度分析」指令）與五大分頁預覽入表。
-#    - PART 6/9          ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕且上下列固定不隨捲動消失）。
-#    - PART 7A/7B/7C/9   ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含 0s/1s... 跳秒計時與靜音一鍵複製），拼合 HTML_APP。
-#    - PART 9/9          ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
-#                          /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
+#    - PART 1/9             ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
+#    - PART 2A & 2B/9       ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
+#    - PART 3/9             ：雲端專案與 chat_logs 6 欄資料庫操作。
+#    - PART 4A/4B/4C/9      ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
+#                             新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
+#    - PART 5A/5A2/5B/5C/5D/9：Record 庫存餘數計算、零AI消耗快速查詢（Diet/Body/Expense/Skin/Inventory）、
+#                             多模態結構化解析與五大分頁預覽入表。
+#    - PART 6/9             ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
+#                             查詢列、相機/相冊/操作列、純文字輸入列）。
+#    - PART 7A/7B/7C/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、無彈窗靜音 Copy 與分頁渲染）。
+#    - PART 9/9             ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
+#                             /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
 #
 # 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
@@ -34,30 +36,38 @@
 # 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
 #    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示預覽確認卡片（✅ Confirm / 🗑️ Cancel）再正式入表。
 #    - 預覽與寫入直接顯示五大實際分頁名稱：intake、accounting、medical record、skin care、Inventory。
-#    - 每日進度分析（📊 Daily Analysis / 「進度分析」）：自動將 Google Sheets 的 ISO UTC 時間戳轉為香港時區
-#      （UTC+8）加總今日蛋白質、鐵質、水量與熱量，並結合 medical record 最新體重（排除去脂體重）與驗血指標動態
-#      調整目標，每行顯示「已攝取/目標單位, 欠剩餘單位」。
+#    - 零 AI 消耗五大快捷查詢（查詢列固定順序）：
+#      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
+#      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
+#      • 💸 Expense  ：accounting 當月總開支，分別按「每個分類」及「每個付款方式」加總。
+#      • ✨ Skin     ：skin care 最近 7 日護膚品/美容儀使用紀錄 ＋ 最後 2 次膚況摘要紀錄。
+#      • 📦 Inventory：各物品最新存貨餘數。
 #    - 營養估算：凡食物或飲品必須根據香港常見份量主動合理估算蛋白質（g）、鐵質（mg）、水量（ml）
 #      與卡路里（kcal），不可全填 0；純喝水僅記 intake。
 #    - 出入庫規則：Inventory 僅在明確提及「入庫」（正數）或「出庫」（負數）時才觸發並計算最新餘數；
 #      一般購買或食用不觸發庫存變動。
-#    - 對話紀錄絕不寫入 chat_logs。
+#    - 對話紀錄絕不寫入 chat_logs，可透過操作列 📋 Copy 一鍵複製紀錄貼至 Consultant 或指定 Project。
 # 2. 🖼️ Image to Txt（ocr）模式：
-#    - 純過渡極速辨識通道（無彈窗靜音一鍵複製，按鈕短暫顯示「✅ 已複製！」），對話與圖片絕不寫入 chat_logs，
+#    - 純過渡極速辨識通道（支援無彈窗靜音 📋 Copy 與清空畫面），對話與圖片絕不寫入 chat_logs，
 #      且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
 # 3. 💬 Consultant 與自訂 Project：
 #    - 啟用 Google 聯網搜尋（Consultant 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
-#    - 傾計原則：背景統計僅作暗中參考，除非用戶主動問起今日進度或欠幾多，否則不在對話中主動報出營養缺口數字。
+#    - Consultant 頁面不設預設主題快捷按鈕，保持純淨對話空間；自訂 Project 保留 Close / Clear / 總結按鈕。
 #
 # 四、前端 UI/UX 保留項目
 # ------------------------------------------------------------------------------
 # 1. 手機螢幕嚴格適配：採用 height: 100dvh; position: fixed; inset: 0 貼齊手機實際可視高度，上下導航列與
 #    輸入列固定不隨對話捲動消失（env(safe-area-inset-bottom) 安全間距），並適配 Tablet / Desktop。
-# 2. 第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt；第二行配置 ➕ Project 管理彈窗
-#    （新建、改名、刪除）＋ 自訂 Project（配 Close Project 暫時收起與 Clear Project 徹底刪除雙掣）。
-# 3. 訊息氣泡右下角顯示本地 HH:MM 時間戳；前端圖片自動壓縮上傳；初始連線與發送請求配置即時跳秒計時（0s, 1s...）
+# 2. 頂部雙列導航：第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt；第二行配置 ➕ Project 管理彈窗
+#    （新建、改名、刪除）＋ 自訂 Project（配 Close 暫時收起與 Clear 徹底刪除雙掣）。
+# 3. 底部三層順手排版：
+#    - 查詢列（僅 Record 顯示）：🥗 Diet、🩺 Body、💸 Expense、✨ Skin、📦 Inventory。
+#    - 操作與媒體列（緊貼輸入框上方）：📸（直接影相）、🖼️（相冊多選）、📋 Copy（無彈窗靜音複製最新回覆，
+#      按鈕短暫變「✅ 已複製！」）及分頁專屬動作按鈕（如 ✅ Confirm、🗑️ Cancel）。
+#    - 純文字輸入列（最底行）：輸入框與發送掣，保留最大打字空間。
+# 4. 訊息氣泡右下角顯示本地 HH:MM 時間戳；前端圖片自動壓縮上傳；初始連線與發送請求配置即時跳秒計時（0s, 1s...）
 #    及 55 秒 AbortController 超時保護。
-# 4. PWA 桌面圖示（/icon.png）：奶油暖米白底（#FFFBEB）配暖琥珀焦糖金閃亮五角星（#D97706），支援全螢幕獨立視窗開啟。
+# 5. PWA 桌面圖示（/icon.png）：奶油暖米白底（#FFFBEB）配暖琥珀焦糖金閃亮五角星（#D97706），支援全螢幕獨立視窗開啟。
 #
 # 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
 # ------------------------------------------------------------------------------
@@ -81,7 +91,6 @@
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
-
 
 
 
