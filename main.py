@@ -16,10 +16,11 @@
 #    - PART 4A/4B/4C/9      ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                             新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
 #    - PART 5A/5A2/5B/5C/5D/9：Record 庫存餘數計算、零AI消耗快速查詢（Diet/Body/Expense/Skin/Inventory）、
-#                             多模態結構化解析與五大分頁預覽入表。
+#                             近30日五大分頁明細讀取問答、多模態結構化解析與五大分頁預覽入表。
 #    - PART 6/9             ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
 #                             查詢列、相機/相冊/操作列、純文字輸入列）。
-#    - PART 7A/7B/7C/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、無彈窗靜音 Copy 與分頁渲染）。
+#    - PART 7A/7B/7C/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
+#                             Record 本地最後 10 條對話記憶與分頁渲染）。
 #    - PART 9/9             ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
 #                             /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
 #
@@ -42,11 +43,13 @@
 #      • 💸 Expense  ：accounting 當月總開支，分別按「每個分類」及「每個付款方式」加總。
 #      • ✨ Skin     ：skin care 最近 7 日護膚品/美容儀使用紀錄 ＋ 最後 2 次膚況摘要紀錄。
 #      • 📦 Inventory：各物品最新存貨餘數。
+#    - 近 30 日 record 自然語言查詢：凡輸入純問句且無可入表項目時，自動讀取五大分頁最近 30 日明細
+#      進行精準統計問答（不寫入 chat_logs）。
 #    - 營養估算：凡食物或飲品必須根據香港常見份量主動合理估算蛋白質（g）、鐵質（mg）、水量（ml）
 #      與卡路里（kcal），不可全填 0；純喝水僅記 intake。
 #    - 出入庫規則：Inventory 僅在明確提及「入庫」（正數）或「出庫」（負數）時才觸發並計算最新餘數；
 #      一般購買或食用不觸發庫存變動。
-#    - 對話紀錄絕不寫入 chat_logs，可透過操作列 📋 Copy 一鍵複製紀錄貼至 Consultant 或指定 Project。
+#    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
 # 2. 🖼️ Image to Txt（ocr）模式：
 #    - 純過渡極速辨識通道（支援無彈窗靜音 📋 Copy 與清空畫面），對話與圖片絕不寫入 chat_logs，
 #      且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
@@ -65,7 +68,8 @@
 #    - 操作與媒體列（緊貼輸入框上方）：📸（直接影相）、🖼️（相冊多選）、📋 Copy（無彈窗靜音複製最新回覆，
 #      按鈕短暫變「✅ 已複製！」）及分頁專屬動作按鈕（如 ✅ Confirm、🗑️ Cancel）。
 #    - 純文字輸入列（最底行）：輸入框與發送掣，保留最大打字空間。
-# 4. 訊息氣泡右下角顯示本地 HH:MM 時間戳；前端圖片自動壓縮上傳；初始連線與發送請求配置即時跳秒計時（0s, 1s...）
+# 4. 氣泡互動與時間戳：訊息氣泡右下角顯示本地 HH:MM 時間戳，輕點任何氣泡即可無彈窗靜音複製內容（時間戳短暫變
+#    「✅ 已複製」，反白選字時不誤觸）；前端圖片自動壓縮上傳；初始連線與發送請求配置即時跳秒計時（0s, 1s...）
 #    及 55 秒 AbortController 超時保護。
 # 5. PWA 桌面圖示（/icon.png）：奶油暖米白底（#FFFBEB）配暖琥珀焦糖金閃亮五角星（#D97706），支援全螢幕獨立視窗開啟。
 #
@@ -91,8 +95,6 @@
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
-
-
 
 
 
@@ -625,7 +627,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
 
 
 # === [PART 5A2/9] START ===
-# 【功能備註】Record 零AI消耗三大快速查詢（Body最新日期指標、Expense當月分類與付款總數、Skin近7日使用與最後2次膚況）
+# 【功能備註】Record 零AI消耗三大快速查詢（Body/Expense/Skin）與近30日五大分頁明細讀取器
 from datetime import timedelta
 
 def handle_body_query(sh):
@@ -700,7 +702,35 @@ def handle_skin_query(sh, hk_now):
     lines.append("\n🔍 最後 2 次膚況紀錄：")
     lines.extend(cond_list[-2:] if cond_list else ["• （暫無膚況摘要紀錄）"])
     return "\n".join(lines)
+
+def get_recent_30d_records(sh, hk_now):
+    cutoff = (hk_now - timedelta(days=30)).strftime("%Y-%m-%d")
+    out = []
+    sheets_cfg = [
+        ("intake", "飲食攝取(日期|時間|項目|份量|蛋白|鐵|熱量)"),
+        ("accounting", "消費帳目(日期|類別|項目|數量|單價|總計|付款)"),
+        ("medical record", "身體醫療(日期|類別|指標|數值)"),
+        ("skin care", "護膚紀錄(日期|時段|產品|儀器|膚況)"),
+        ("Inventory", "存貨異動(日期|項目|數量|剩餘)")
+    ]
+    for sname, label in sheets_cfg:
+        ws = get_ws_ci(sh, sname)
+        if not ws:
+            continue
+        rows = []
+        for r in ws.get_all_values()[1:]:
+            if not r:
+                continue
+            d_s = _norm_d_str(col_val(r, 0))
+            if d_s >= cutoff:
+                vals = [d_s] + [col_val(r, i) for i in range(1, len(r))]
+                rows.append(" | ".join(vals))
+        if rows:
+            out.append(f"【{label}】\n" + "\n".join(rows[-60:]))
+    return "\n\n".join(out) if out else "（最近 30 日暫無紀錄）"
 # === [PART 5A2/9] END ===
+
+
 
 
 
@@ -767,10 +797,8 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
-
 # === [PART 5C/9] START ===
-# 【功能備註】Record 多模態解析執行（採用_b64_to_part標準圖片封裝與JSON解析）
+# 【功能備註】Record 多模態解析執行（C段：無可入表項目時自動讀取近30日五大分頁紀錄進行問答）
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"] + [_b64_to_part(img_b64) for img_b64 in (imgs or [])]
 
     raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
@@ -784,8 +812,20 @@ def process_message(user_id, text, imgs, proj):
 
     has_any = any(parsed.get(k) for k in ("intake", "accounting", "medical", "skincare", "inventory"))
     if not has_any:
-        return "🤔 未偵測到可入表的飲食、消費、身體指標、護膚或明確的「入庫/出庫」項目。如需傾計或查詢，請切換至「💬 Consultant」分頁。"
+        if not clean_txt:
+            return "🤔 未偵測到可入表的紀錄項目，請補充文字說明。"
+        rec_30d = get_recent_30d_records(sh, hk_now)
+        q_prompt = (
+            f"你是專屬個人數據查詢助手。今日香港時間：{ts_str}。\n"
+            "請根據以下用戶最近 30 日的 Google Sheets 真實紀錄，用簡潔準確的繁體中文直接回答用戶問題（若需要加總或比較請準確計算，無相關紀錄請如實說明）：\n\n"
+            f"{rec_30d}\n\n用戶問題：{clean_txt}"
+        )
+        return call_gemini_smart([q_prompt], use_search=False, json_mode=False).strip()
 # === [PART 5C/9] END ===
+
+    
+
+
 
 
 # === [PART 5D/9] START ===
@@ -905,17 +945,37 @@ button.send:hover{filter:brightness(1.12)}
 
 
 
-
-
-
 # === [PART 7A/9] START ===
-# 【功能備註】前端核心引擎（A段：獨立完整閉合script、時間戳氣泡、圖片極速壓縮、即時跳秒計時、55秒發送超時保護）
+# 【功能備註】前端核心引擎（A段：獨立完整閉合script、點擊氣泡靜音複製、Record本地最後10條對話記憶、即時跳秒計時）
 HTML_JS_1A = """<script>
 let pin = localStorage.getItem("butler_pin") || "";
 let projects = {}, curId = "record", isSending = false;
 let closedTabs = JSON.parse(localStorage.getItem("butler_closed_tabs") || "[]");
 
 function getProj(id){ return Object.prototype.hasOwnProperty.call(projects, id) ? Reflect.get(projects, id) : null; }
+
+function saveRecordLocal(msgs){
+  try {
+    localStorage.setItem("butler_record_recent", JSON.stringify((msgs || []).slice(-10)));
+  } catch(e) {}
+}
+
+function copyTextSilent(txt, onDone){
+  if(!txt) return;
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(() => { if(onDone) onDone(); }).catch(() => {
+      let ta = document.createElement("textarea");
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); document.body.removeChild(ta);
+      if(onDone) onDone();
+    });
+  } else {
+    let ta = document.createElement("textarea");
+    ta.value = txt; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); document.body.removeChild(ta);
+    if(onDone) onDone();
+  }
+}
 
 function startTicker(el, prefix){
   let sec = 0;
@@ -930,11 +990,23 @@ function startTicker(el, prefix){
 function addMsg(t, cls){
   let c = document.getElementById("chat"), d = document.createElement("div");
   d.className = "msg " + cls;
+  d.style.cursor = "pointer";
+  d.title = "輕點複製內容";
   let body = document.createElement("div");
   body.innerText = t;
   let tm = document.createElement("div");
   tm.style.cssText = "font-size:10.5px;opacity:0.65;text-align:right;margin-top:4px";
-  tm.innerText = new Date().toTimeString().slice(0, 5);
+  let origTime = new Date().toTimeString().slice(0, 5);
+  tm.innerText = origTime;
+  d.onclick = () => {
+    let sel = window.getSelection ? window.getSelection().toString() : "";
+    if(sel) return;
+    copyTextSilent(body.innerText, () => {
+      tm.innerText = "✅ 已複製";
+      tm.style.opacity = "1";
+      setTimeout(() => { tm.innerText = origTime; tm.style.opacity = "0.65"; }, 1200);
+    });
+  };
   d.appendChild(body); d.appendChild(tm);
   c.appendChild(d); c.scrollTop = c.scrollHeight;
   return body;
@@ -1002,6 +1074,7 @@ async function sendPayload(t, b64s){
   addMsg(uShow, "u");
   p.msgs = p.msgs || [];
   p.msgs.push({role: "u", text: uShow});
+  if(p.id === "record") saveRecordLocal(p.msgs);
   let waitBubble = addMsg("⏳ 處理中...", "b");
   let stopTick = startTicker(waitBubble, "⏳ 處理中...");
   let ctrl = new AbortController();
@@ -1018,6 +1091,7 @@ async function sendPayload(t, b64s){
     let rep = d.reply || "⚠️ 無回應";
     waitBubble.innerText = rep;
     p.msgs.push({role: "b", text: rep});
+    if(p.id === "record") saveRecordLocal(p.msgs);
   } catch(e) {
     stopTick();
     waitBubble.innerText = e.name === "AbortError" ? "⚠️ 回應超過 55 秒，請再試一次。" : ("⚠️ 網絡錯誤：" + e.message);
@@ -1031,6 +1105,10 @@ async function sendPayload(t, b64s){
 }
 """
 # === [PART 7A/9] END ===
+
+
+
+
 
 
 
@@ -1147,7 +1225,7 @@ function openProjectManager(){
 
 
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：頂列三掣、Record查詢列與相機/相冊/Copy/Confirm/Cancel操作列、無彈窗靜音複製）
+# 【功能備註】前端核心引擎（C段：載入還原Record最後10條對話、頂列三掣、Record查詢列與操作列、無彈窗靜音複製）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1205,6 +1283,12 @@ async function loadAll(keepCur = false){
     let d = await r.json();
     if(!r.ok) throw new Error(d.error || ("HTTP " + r.status));
     projects = d.projects || {};
+    if(projects.record){
+      try {
+        let savedRec = JSON.parse(localStorage.getItem("butler_record_recent") || "[]");
+        if(Array.isArray(savedRec) && savedRec.length) projects.record.msgs = savedRec.slice(-10);
+      } catch(e) {}
+    }
     if(!keepCur || !getProj(curId)) curId = "record";
     renderTabs(); renderChat();
   } catch(e) {
@@ -1307,20 +1391,9 @@ function copyLastBotMsg(btn){
   if(!bots.length) return;
   let lastTxt = bots[bots.length - 1].text;
   let origLabel = btn ? btn.innerText : "";
-  let done = () => {
+  copyTextSilent(lastTxt, () => {
     if(btn){ btn.innerText = "✅ 已複製！"; setTimeout(() => { btn.innerText = origLabel; }, 1500); }
-  };
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(lastTxt).then(done).catch(() => {
-      let ta = document.createElement("textarea");
-      ta.value = lastTxt; document.body.appendChild(ta); ta.select();
-      document.execCommand("copy"); document.body.removeChild(ta); done();
-    });
-  } else {
-    let ta = document.createElement("textarea");
-    ta.value = lastTxt; document.body.appendChild(ta); ta.select();
-    document.execCommand("copy"); document.body.removeChild(ta); done();
-  }
+  });
 }
 
 loadAll(false);
