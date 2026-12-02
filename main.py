@@ -15,8 +15,8 @@
 #    - PART 3/9             ：雲端專案與 chat_logs 6 欄資料庫操作。
 #    - PART 4A/4B/4C/9      ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                             新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
-#    - PART 5A/5A2/5B/5C/5D/9：Record 庫存餘數計算、零AI消耗快速查詢（Diet/Body/Expense/Skin/Inventory）、
-#                             近30日五大分頁明細讀取問答、多模態結構化解析與五大分頁預覽入表。
+#    - PART 5A/5A2/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、零AI消耗快速查詢（Diet/Body/Expense/
+#                             Skin/Inventory）、近30日五大分頁明細問答、多模態結構化解析與五大分頁預覽入表。
 #    - PART 6/9             ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
 #                             查詢列、相機/相冊/操作列、純文字輸入列）。
 #    - PART 7A/7B/7C/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
@@ -42,13 +42,14 @@
 #      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
 #      • 💸 Expense  ：accounting 當月總開支，分別按「每個分類」及「每個付款方式」加總。
 #      • ✨ Skin     ：skin care 最近 7 日護膚品/美容儀使用紀錄 ＋ 最後 2 次膚況摘要紀錄。
-#      • 📦 Inventory：各物品最新存貨餘數。
+#      • 📦 Inventory：各物品最新存貨餘數（自動帶出單位如盒/粒/支）。
 #    - 近 30 日 record 自然語言查詢：凡輸入純問句且無可入表項目時，自動讀取五大分頁最近 30 日明細
 #      進行精準統計問答（不寫入 chat_logs）。
 #    - 營養估算：凡食物或飲品必須根據香港常見份量主動合理估算蛋白質（g）、鐵質（mg）、水量（ml）
 #      與卡路里（kcal），不可全填 0；純喝水僅記 intake。
-#    - 出入庫規則：Inventory 僅在明確提及「入庫」（正數）或「出庫」（負數）時才觸發並計算最新餘數；
-#      一般購買或食用不觸發庫存變動。
+#    - 出入庫與單位規則：Inventory（嚴格 5 欄：[日期, 項目, 出入庫數量, 單位, 剩餘]）僅在明確提及
+#      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒），
+#      後續未指定單位時自動沿用該物品歷史單位。
 #    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
 # 2. 🖼️ Image to Txt（ocr）模式：
 #    - 純過渡極速辨識通道（支援無彈窗靜音 📋 Copy 與清空畫面），對話與圖片絕不寫入 chat_logs，
@@ -91,10 +92,16 @@
 #    - accounting     ：[日期, 類別(食/衣/住/行/娛樂/醫療/其他), 項目, 數量, 單價, 總計, 付款方式]
 #    - medical record ：[日期, 類別(Body Measurement/Vital Signs/Lab Result), 指標名稱, 帶單位數值]
 #    - skin care      ：[日期, 時段(早/晚), 護膚品/面膜, 美容儀及模式, 皮膚狀況摘要]
-#    - Inventory      ：[日期, 項目, 出入庫數量(+/-), 剩餘]
+#    - Inventory      ：[日期, 項目, 出入庫數量(+/-), 單位, 剩餘]
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
+
+
+
+
+
+
 
 
 
@@ -511,15 +518,15 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
 
 # === [PART 5A/9] START ===
-# 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：修正Inventory欄位索引、庫存餘數計算與正式寫入Google Sheets）
+# 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：Inventory 5欄[日期,項目,出入庫數量,單位,剩餘]與正式寫入Google Sheets）
 PENDING_RECORDS = {}
 
-def get_inventory_balances(sh):
+def get_inventory_info(sh):
     ws = get_ws_ci(sh, "Inventory")
     if not ws:
-        return {}
+        return {}, {}
     rows = ws.get_all_values()
-    balances = {}
+    balances, units = {}, {}
     for r in rows[1:]:
         if len(r) < 3:
             continue
@@ -527,17 +534,24 @@ def get_inventory_balances(sh):
         if not item:
             continue
         qty = safe_float(col_val(r, 2))
+        u = col_val(r, 3) if len(r) >= 5 else ""
+        if u:
+            units[item] = u
         balances[item] = round(balances.get(item, 0.0) + qty, 2)
+    return balances, units
+
+def get_inventory_balances(sh):
+    balances, _ = get_inventory_info(sh)
     return balances
 
 def handle_inventory_query(sh):
-    balances = get_inventory_balances(sh)
+    balances, units = get_inventory_info(sh)
     if not balances:
         return "📦 目前 Inventory 尚無任何出入庫紀錄。"
     lines = ["📦 目前最新存貨餘數："]
     for item, rem in balances.items():
-        rem_s = f"{rem:g}"
-        lines.append(f"• {item}：{rem_s}")
+        u = units.get(item, "")
+        lines.append(f"• {item}：{rem:g}{u}")
     return "\n".join(lines)
 
 def commit_pending_to_sheets(sh, data, hk_now):
@@ -606,24 +620,28 @@ def commit_pending_to_sheets(sh, data, hk_now):
     if inv_moves:
         ws = get_ws_ci(sh, "Inventory")
         if not ws:
-            ws = sh.add_worksheet(title="Inventory", rows=1000, cols=4)
-            ws.append_row(["日期", "項目", "出入庫數量", "剩餘"], value_input_option="USER_ENTERED")
+            ws = sh.add_worksheet(title="Inventory", rows=1000, cols=5)
+            ws.append_row(["日期", "項目", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
         elif not ws.get_all_values():
-            ws.append_row(["日期", "項目", "出入庫數量", "剩餘"], value_input_option="USER_ENTERED")
+            ws.append_row(["日期", "項目", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
 
-        cur_bal = get_inventory_balances(sh)
+        cur_bal, cur_units = get_inventory_info(sh)
         for mv in inv_moves:
             item_name = str(mv.get("item", "")).strip()
             delta = safe_float(mv.get("delta", 0))
             if not item_name or delta == 0:
                 continue
+            u = str(mv.get("unit", "")).strip() or cur_units.get(item_name, "")
+            if u:
+                cur_units[item_name] = u
             new_rem = round(cur_bal.get(item_name, 0.0) + delta, 2)
             cur_bal[item_name] = new_rem
-            ws.append_row([date_str, item_name, delta, new_rem], value_input_option="USER_ENTERED")
+            ws.append_row([date_str, item_name, delta, u, new_rem], value_input_option="USER_ENTERED")
         saved_notes.append(f"Inventory {len(inv_moves)} 筆")
 
     return "、".join(saved_notes) if saved_notes else "0 筆有效資料"
 # === [PART 5A/9] END ===
+
 
 
 # === [PART 5A2/9] START ===
@@ -735,7 +753,7 @@ def get_recent_30d_records(sh, hk_now):
 
 
 # === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消、五大查詢直出與營養估算Prompt）
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消、五大查詢直出與含Inventory單位自動換算Prompt）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -782,18 +800,20 @@ def process_message(user_id, text, imgs, proj):
         '  "accounting": [{"category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
         '  "medical": [{"category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
         '  "skincare": [{"period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
-        '  "inventory": [{"item": "物品名稱", "delta": 變動數量數字}]\n'
+        '  "inventory": [{"item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
         "}\n"
         "【嚴格規則】\n"
         "1. intake 營養估算規則（極重要）：凡有進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），絕對不可全部填 0（例如一碟咖哩豬扒軟殼蟹飯約 protein: 42, iron: 3.5, water: 0, kcal: 1050）；若為純維他命補充品無熱量則可填 0。\n"
         "2. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他。\n"
         "3. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
         "4. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
-        "5. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5 或 5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
+        "5. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶輸入帶包裝乘法（如「30粒x10」或「每盒30粒入庫10盒」），必須自動計算總數 delta（如 300）並提取最小單位 unit（如「粒」）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
         "6. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
         "7. 若無該類別紀錄，回傳空陣列 []。"
     )
 # === [PART 5B/9] END ===
+
+
 
 
 
@@ -826,10 +846,8 @@ def process_message(user_id, text, imgs, proj):
     
 
 
-
-
 # === [PART 5D/9] START ===
-# 【功能備註】五大分頁預覽卡片生成（生成intake、accounting、medical record、skin care、Inventory預覽清單）
+# 【功能備註】五大分頁預覽卡片生成（生成intake、accounting、medical record、skin care、含單位Inventory預覽清單）
     PENDING_RECORDS[user_id] = parsed
     preview = ["📋 預覽確認（按「✅ Confirm」正式入表）："]
     for it in parsed.get("intake") or []:
@@ -850,17 +868,20 @@ def process_message(user_id, text, imgs, proj):
         cond = f" | 膚況：{sc.get('condition')}" if sc.get("condition") else ""
         preview.append(f"• ✨ [skin care]（{per}）{prod}{dev}{cond}")
     if parsed.get("inventory"):
-        cur_bal = get_inventory_balances(sh)
+        cur_bal, cur_units = get_inventory_info(sh)
         for mv in parsed.get("inventory"):
             iname = str(mv.get("item", "")).strip()
             d = safe_float(mv.get("delta", 0))
             if iname and d != 0:
+                u = str(mv.get("unit", "")).strip() or cur_units.get(iname, "")
                 after = round(cur_bal.get(iname, 0.0) + d, 2)
                 sign = "+" if d > 0 else ""
-                preview.append(f"• 📦 [Inventory] {iname}（{sign}{d:g} → 預計剩餘 {after:g}）")
+                preview.append(f"• 📦 [Inventory] {iname}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
 
     return "\n".join(preview)
 # === [PART 5D/9] END ===
+
+
 
 
 
