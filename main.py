@@ -1590,9 +1590,8 @@ HTML_APP = HTML_HEAD + HTML_JS_1
 
 
 
-
 # === [PART 9/9] START ===
-# 【功能備註】Flask 伺服器 API 路由與啟動入口（含TO-DO讀取/新增/雙向Tick-Untick、專案管理、PWA圖示與伺服器啟動）
+# 【功能備註】Flask 伺服器 API 路由與啟動入口（含TO-DO防503自動降級保底、專案管理、PWA圖示與啟動入口）
 def build_genie_png():
     import zlib, struct, math
     w, h = 192, 192
@@ -1701,6 +1700,7 @@ def api_todo_add():
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
     wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+    today_prefix = f"{hk_now.day:02d}號 {wk_zh[hk_now.weekday()]}"
     cal_map = []
     for i in range(8):
         d = hk_now + timedelta(days=i)
@@ -1712,13 +1712,22 @@ def api_todo_add():
         '規則：task 必須統一為兩位數日期「XX號 星期幾 事項」（如「03號 星期四 買洗頭水」）；'
         'due 則為對應日期＋排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
     )
+    items = []
     try:
         user_p = f"{sys_p}\n\n目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
         raw_j = call_gemini_smart([user_p], use_search=False, json_mode=True).strip()
         if raw_j.startswith("```"):
             raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
         parsed = json.loads(raw_j)
-        items = parsed.get("todos") or [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": txt}]
+        items = parsed.get("todos") or []
+    except Exception:
+        items = []
+
+    if not items:
+        fallback_task = txt if re.match(r"^\d{1,2}號", txt) else f"{today_prefix} {txt}"
+        items = [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": fallback_task}]
+
+    try:
         rows = [[it.get("due", ts_full), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
         sh = get_sheet()
         append_genie_todos(sh, rows)
@@ -1791,7 +1800,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 9/9] END ===
-
 
 
 
