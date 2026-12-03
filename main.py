@@ -17,7 +17,8 @@
 #    - PART 4A/4B/4C/9         ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                                新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat 聯網問答。
 #    - PART 5A/5A2/5A3/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、零AI消耗快速查詢（Diet/Body/Expense/
-#                                Skin/Inventory）、近30日五大分頁明細問答、to-do 4欄讀寫合併排序、多模態解析與預覽入表。
+#                                Skin/Inventory）、近30日五大分頁明細問答、to-do 4欄讀寫合併排序、
+#                                買食材vs進食分流、不/唔/no預覽即時修改、多模態解析與預覽入表。
 #    - PART 6/9                ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
 #                                查詢列、相機/相冊/操作列、純文字輸入列，以及 To-Do 彈窗骨架與暖焦糖高亮樣式）。
 #    - PART 7A/7B/7C/7D/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
@@ -37,6 +38,10 @@
 # ------------------------------------------------------------------------------
 # 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
 #    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示預覽確認卡片（✅ Confirm / 🗑️ Cancel）再正式入表。
+#    - 買食材 vs 進食嚴格區分：凡帶有價格（$）、數量、付款方式、[accounting]、超市或收據字眼的買食材紀錄，
+#      只進 accounting，絕不自動塞入 intake；僅當明確提及進食（吃了/飲了/早午晚餐）或純餐點無價格時才進 intake。
+#    - 預覽即時修改：在待確認預覽狀態下（PENDING_RECORDS），支援帶「不 / 唔 / no / 改 / 刪 / 除 / 走」等字眼的
+#      自然語言指令（如「不用入intake」、「no intake」），直接基於上一張預覽 JSON 刪改後重新預覽確認。
 #    - 預覽與寫入直接顯示五大實際分頁名稱：intake、accounting、medical record、skin care、Inventory。
 #    - 零 AI 消耗五大快捷查詢（查詢列固定順序）：
 #      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
@@ -46,7 +51,7 @@
 #      • 📦 Inventory：各物品最新存貨餘數（自動帶出單位如盒/粒/支）。
 #    - 近 30 日 record 自然語言查詢：凡輸入純問句且無可入表項目時，自動讀取五大分頁最近 30 日明細
 #      進行精準統計問答（不寫入 chat_logs）。
-#    - 營養估算：凡食物或飲品必須根據香港常見份量主動合理估算蛋白質（g）、鐵質（mg）、水量（ml）
+#    - 營養估算：凡實際進食食物或飲品必須根據香港常見份量主動合理估算蛋白質（g）、鐵質（mg）、水量（ml）
 #      與卡路里（kcal），不可全填 0；純喝水僅記 intake。
 #    - 出入庫與單位規則：Inventory（嚴格 5 欄：[日期, 項目, 出入庫數量, 單位, 剩餘]）僅在明確提及
 #      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒），
@@ -810,9 +815,8 @@ def append_genie_todos(sh, rows):
 
 
 
-
 # === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消、五大查詢直出與含Inventory單位自動換算Prompt）
+# 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：區分買食材與進食、不/唔/no預覽修改、五大查詢直出）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -852,6 +856,15 @@ def process_message(user_id, text, imgs, proj):
     if "存貨" in clean_txt or "inventory" in low_cmd:
         return handle_inventory_query(sh)
 
+    prev_pending = PENDING_RECORDS.get(user_id)
+    is_edit_pending = bool(prev_pending) and any(k in low_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
+    prev_ctx = (
+        f"\n【上一筆待確認預覽（用戶正在修改此預覽，特別是包含「不/唔/no/刪/改」等字眼時，必須直接在此 JSON 上刪改對應項目後完整輸出，絕不可清空其他未要求刪除的項目！）】：\n"
+        f"{json.dumps(prev_pending, ensure_ascii=False)}\n"
+    ) if prev_pending else ""
+    if is_edit_pending:
+        prev_ctx += "【強制指令】：用戶明確要求修改上述待確認預覽（例如「不用入intake」、「no intake」、「唔要accounting」等），請將被否決的類別設為 []，完整保留其餘項目並輸出純 JSON。\n"
+
     prompt = (
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
         "{\n"
@@ -862,15 +875,22 @@ def process_message(user_id, text, imgs, proj):
         '  "inventory": [{"item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
         "}\n"
         "【嚴格規則】\n"
-        "1. intake 營養估算規則（極重要）：凡有進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），絕對不可全部填 0（例如一碟咖哩豬扒軟殼蟹飯約 protein: 42, iron: 3.5, water: 0, kcal: 1050）；若為純維他命補充品無熱量則可填 0。\n"
-        "2. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他。\n"
-        "3. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
-        "4. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
-        "5. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶輸入帶包裝乘法（如「30粒x10」或「每盒30粒入庫10盒」），必須自動計算總數 delta（如 300）並提取最小單位 unit（如「粒」）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
-        "6. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
-        "7. 若無該類別紀錄，回傳空陣列 []。"
+        "1. 買食材 vs 進食區分規則（極重要！）：\n"
+        "   - 凡用戶是「買食材/買食品/超市購物/收據記帳」（例如帶有價格 $、單價/總計、付款方式、[accounting]、或說「買了、超市、收據」），即使項目是食物或飲品，也**只記在 accounting，intake 必須為空陣列 []**！\n"
+        "   - 只有當用戶明確表示「吃了、飲了、早餐/午餐/晚餐/下午茶/宵夜、進食、食咗」或純列出餐點而無價格時，才放入 intake。\n"
+        "   - 若用戶回覆帶有「不/唔/no」（如「不用入intake」、「no intake」），請直接修改上一筆待確認預覽的 JSON，把該項目清空後輸出。\n"
+        "2. intake 營養估算規則：凡有實際進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），不可全填 0；純維他命補充品無熱量則可填 0。\n"
+        "3. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他。\n"
+        "4. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
+        "5. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare；若為皮膚特寫相片，請用簡潔客觀的繁體中文重點描述膚況（如泛紅位置、出油度、乾燥脫皮、暗粒痘印、光澤感等）填入 condition。\n"
+        "6. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta（例如 +5）；只有當用戶明確提及「出庫」時才填入負數 delta（例如 -1）。若用戶輸入帶包裝乘法（如「30粒x10」或「每盒30粒入庫10盒」），必須自動計算總數 delta（如 300）並提取最小單位 unit（如「粒」）。若用戶只說買了東西或吃了東西而沒有明確說「入庫」或「出庫」，inventory 必須為空陣列 []！\n"
+        "7. 喝水（如「飲水 500ml」）只記在 intake（portion填500ml，water填500），其餘營養欄位為 0。\n"
+        "8. 若無該類別紀錄，回傳空陣列 []。"
+        f"{prev_ctx}"
     )
 # === [PART 5B/9] END ===
+
+
 
 
 
