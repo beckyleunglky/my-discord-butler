@@ -15,13 +15,13 @@
 #    - PART 2A & 2B/9          ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
 #    - PART 3/9                ：雲端專案與 chat_logs 6 欄資料庫操作。
 #    - PART 4A/4B/4C/9         ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
-#                                新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
+#                                新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat 聯網問答。
 #    - PART 5A/5A2/5A3/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、零AI消耗快速查詢（Diet/Body/Expense/
 #                                Skin/Inventory）、近30日五大分頁明細問答、to-do 4欄讀寫合併排序、多模態解析與預覽入表。
 #    - PART 6/9                ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
-#                                查詢列、相機/相冊/操作列、純文字輸入列，以及 TO-DO 彈窗骨架與暖焦糖高亮樣式）。
+#                                查詢列、相機/相冊/操作列、純文字輸入列，以及 To-Do 彈窗骨架與暖焦糖高亮樣式）。
 #    - PART 7A/7B/7C/7D/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
-#                                Record 本地最後 10 條對話記憶、頂列含 TO-DO 四掣及彈窗雙向 Tick/Untick 邏輯）。
+#                                Record 本地最後 10 條對話記憶、頂列精簡四掣及彈窗雙向 Tick/Untick 邏輯）。
 #    - PART 9/9                ：Flask API 路由（/api/dash、/api/chat、/api/todos、/api/todo_add、/api/todo_toggle、
 #                                /api/new_proj、/api/rename_proj、/api/delete_proj、/icon.png、/manifest.json）與啟動入口。
 #
@@ -52,7 +52,7 @@
 #      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒），
 #      後續未指定單位時自動沿用該物品歷史單位。
 #    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
-# 2. 📌 TO-DO 隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
+# 2. 📌 To-Do 隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
 #    - 忠實照錄與防 503 保底：嚴格忠實記錄用戶明確寫出的事項，絕不自行腦補延伸未提及的步驟；
 #      若遇 Gemini 503 高負載或超時，自動降級使用本地香港日曆補齊今日日期與星期秒存，確保零失敗彈窗。
@@ -61,21 +61,21 @@
 #      今日未完成事項自動套用暖焦糖深棕底（#2a1808）＋琥珀金邊框（#d97706）＋亮奶油金日期（#fde68a）高亮。
 #    - 永久狀態保存（Append-Only 合併）：每次 Tick / Untick 透過 append 追加最新狀態列，讀取時以
 #      同一事項（due|task）最後一筆狀態為準，免改 GAS 即可跨重整永久保存；徹底過濾標題列並設上限最多 30 條。
-#    - 互動操作：頂列第四位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
+#    - 互動操作：頂列第四位「📌 To-Do」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
 #      輸入框與「➕ 新增」掣；每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
-# 3. 🖼️ Image to Txt（ocr）模式：
+# 3. 🖼️ To Txt（ocr）模式：
 #    - 純過渡極速辨識通道（支援無彈窗靜音 📋 Copy 與清空畫面），對話與圖片絕不寫入 chat_logs，
 #      且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
-# 4. 💬 Consultant 與自訂 Project：
-#    - 啟用 Google 聯網搜尋（Consultant 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
-#    - Consultant 頁面不設預設主題快捷按鈕，保持純淨對話空間；自訂 Project 保留 Close / Clear / 總結按鈕。
+# 4. 💬 Chat 與自訂 Project：
+#    - 啟用 Google 聯網搜尋（Chat 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
+#    - Chat 頁面不設預設主題快捷按鈕，保持純淨對話空間；自訂 Project 保留 Close / Clear / 總結按鈕。
 #
 # 四、前端 UI/UX 保留項目
 # ------------------------------------------------------------------------------
 # 1. 手機螢幕嚴格適配：採用 height: 100dvh; position: fixed; inset: 0 貼齊手機實際可視高度，上下導航列與
 #    輸入列固定不隨對話捲動消失（env(safe-area-inset-bottom) 安全間距），並適配 Tablet / Desktop。
-# 2. 頂部雙列導航：第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt、📌 TO-DO；第二行配置
-#    ➕ Project 管理彈窗（新建、改名、刪除）＋ 自訂 Project（配 Close 暫時收起與 Clear 徹底刪除雙掣）。
+# 2. 頂部雙列導航：第一行滿版顯示精簡四掣（📝 Record、💬 Chat、🖼️ To Txt、📌 To-Do），確保手機窄屏完美適配；
+#    第二行配置 ➕ Project 管理彈窗（新建、改名、刪除）＋ 自訂 Project（配 Close 暫時收起與 Clear 徹底刪除雙掣）。
 # 3. 底部三層順手排版：
 #    - 查詢列（僅 Record 顯示）：🥗 Diet、🩺 Body、💸 Expense、✨ Skin、📦 Inventory。
 #    - 操作與媒體列（緊貼輸入框上方）：📸（直接影相）、🖼️（相冊多選）、📋 Copy（無彈窗靜音複製最新回覆，
@@ -109,7 +109,6 @@
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
-
 
 
 
@@ -1324,7 +1323,7 @@ function openProjectManager(){
 
 
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列含TO-DO四掣與聊天按鈕渲染）
+# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列短名四掣與聊天按鈕渲染）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1406,19 +1405,20 @@ function renderTabs(){
   let projBox = document.getElementById("projTabs");
   fixedBox.innerHTML = "";
   projBox.innerHTML = "";
+  const shortLabels = {record: "📝 Record", advisor: "💬 Chat", ocr: "🖼️ To Txt"};
   ["record", "advisor", "ocr"].forEach(fid => {
     let fp = getProj(fid);
     if(fp){
       let b = document.createElement("button");
       b.className = "tab" + (fp.id === curId ? " active" : "");
-      b.innerText = fp.name;
+      b.innerText = shortLabels[fp.id] || fp.name;
       b.onclick = () => { curId = fp.id; renderTabs(); renderChat(); };
       fixedBox.appendChild(b);
     }
   });
   let tdTab = document.createElement("button");
   tdTab.className = "tab";
-  tdTab.innerText = "📌 TO-DO";
+  tdTab.innerText = "📌 To-Do";
   tdTab.onclick = openTodoModal;
   fixedBox.appendChild(tdTab);
 
@@ -1452,7 +1452,7 @@ function renderChat(){
   c.innerHTML = ""; bar.innerHTML = ""; actBtns.innerHTML = "";
   let welcome = "";
   if(p.id === "record") welcome = "👋 Record 模式";
-  else if(p.id === "ocr") welcome = "🖼️ Image to Txt 極速模式";
+  else if(p.id === "ocr") welcome = "🖼️ To Txt 極速模式";
   else if(p.id === "advisor") welcome = "💬 請講！";
   else welcome = "💬 專案「" + p.name + "」" + (p.persona ? "（" + p.persona + "）" : "") + " 有咩幫到你";
 
@@ -1502,6 +1502,7 @@ function copyLastBotMsg(btn){
 }
 """
 # === [PART 7C/9] END ===
+
 
 
 
