@@ -5,24 +5,25 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
-#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5B/5C/5D/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
-#    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字（如 5A2）。
+#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5A3/5B/5C/5D/9、PART 7A/7B/7C/7D/9），每段加上清晰起止標記
+#    （# === [PART X/9] START/END ===）與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），
+#    中間插入才用數字（如 5A2、5A3）。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（無 PART 8）：
-#    - PART 1/9             ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
-#    - PART 2A & 2B/9       ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
-#    - PART 3/9             ：雲端專案與 chat_logs 6 欄資料庫操作。
-#    - PART 4A/4B/4C/9      ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
-#                             新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
-#    - PART 5A/5A2/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、零AI消耗快速查詢（Diet/Body/Expense/
-#                             Skin/Inventory）、近30日五大分頁明細問答、多模態結構化解析與五大分頁預覽入表。
-#    - PART 6/9             ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
-#                             查詢列、相機/相冊/操作列、純文字輸入列）。
-#    - PART 7A/7B/7C/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
-#                             Record 本地最後 10 條對話記憶與分頁渲染）。
-#    - PART 9/9             ：Flask API 路由（/api/dash、/api/chat、/api/new_proj、/api/rename_proj、
-#                             /api/delete_proj、/icon.png、/manifest.json）與伺服器啟動入口。
+#    - PART 1/9                ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
+#    - PART 2A & 2B/9          ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
+#    - PART 3/9                ：雲端專案與 chat_logs 6 欄資料庫操作。
+#    - PART 4A/4B/4C/9         ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
+#                                新版 SDK 圖片封裝器（_b64_to_part）、Image to Txt 極速 OCR 與 Consultant 聯網問答。
+#    - PART 5A/5A2/5A3/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、零AI消耗快速查詢（Diet/Body/Expense/
+#                                Skin/Inventory）、近30日五大分頁明細問答、to-do 4欄讀寫合併排序、多模態解析與預覽入表。
+#    - PART 6/9                ：全平台自適應深色網頁結構（HTML_HEAD，100dvh 貼齊手機螢幕，底部三層配置：
+#                                查詢列、相機/相冊/操作列、純文字輸入列，以及 TO-DO 彈窗骨架與暖焦糖高亮樣式）。
+#    - PART 7A/7B/7C/7D/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
+#                                Record 本地最後 10 條對話記憶、頂列含 TO-DO 四掣及彈窗雙向 Tick/Untick 邏輯）。
+#    - PART 9/9                ：Flask API 路由（/api/dash、/api/chat、/api/todos、/api/todo_add、/api/todo_toggle、
+#                                /api/new_proj、/api/rename_proj、/api/delete_proj、/icon.png、/manifest.json）與啟動入口。
 #
 # 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
@@ -32,7 +33,7 @@
 # 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
 #    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
 #
-# 三、三大模式與 Google Sheets 數據分流規則
+# 三、四大功能模組與 Google Sheets 數據分流規則
 # ------------------------------------------------------------------------------
 # 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
 #    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示預覽確認卡片（✅ Confirm / 🗑️ Cancel）再正式入表。
@@ -51,10 +52,19 @@
 #      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒），
 #      後續未指定單位時自動沿用該物品歷史單位。
 #    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
-# 2. 🖼️ Image to Txt（ocr）模式：
+# 2. 📌 TO-DO 隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
+#    - 欄位：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
+#    - 精準日曆對照與視覺高亮：後端直接生成未來 7 日精準日曆對照表（杜絕星期算錯），統一格式化為兩位數日期
+#      「XX號 星期幾 事項」（如「03號 星期四 買洗頭水」），前端以固定 96px 等寬欄位垂直對齊；
+#      今日未完成事項自動套用暖焦糖深棕底（#2a1808）＋琥珀金邊框（#d97706）＋亮奶油金日期（#fde68a）高亮。
+#    - 永久狀態保存（Append-Only 合併）：每次 Tick / Untick 透過 append 追加最新狀態列，讀取時以
+#      同一事項（due|task）最後一筆狀態為準，免改 GAS 即可跨重整永久保存；徹底過濾標題列並設上限最多 30 條。
+#    - 互動操作：頂列第四位「📌 TO-DO」打開彈窗（標題動態顯示「📌 To-Do YYYY-M-D」），內建極簡「To do...」
+#      輸入框與「➕ 新增」掣；每項支援雙向點擊切換 Tick（⬜ → ✅ done）與 Untick（✅ → ⬜ todo）。
+# 3. 🖼️ Image to Txt（ocr）模式：
 #    - 純過渡極速辨識通道（支援無彈窗靜音 📋 Copy 與清空畫面），對話與圖片絕不寫入 chat_logs，
 #      且在讀取雲端專案與專案管理彈窗時自動過濾隱藏。
-# 3. 💬 Consultant 與自訂 Project：
+# 4. 💬 Consultant 與自訂 Project：
 #    - 啟用 Google 聯網搜尋（Consultant 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
 #    - Consultant 頁面不設預設主題快捷按鈕，保持純淨對話空間；自訂 Project 保留 Close / Clear / 總結按鈕。
 #
@@ -62,8 +72,8 @@
 # ------------------------------------------------------------------------------
 # 1. 手機螢幕嚴格適配：採用 height: 100dvh; position: fixed; inset: 0 貼齊手機實際可視高度，上下導航列與
 #    輸入列固定不隨對話捲動消失（env(safe-area-inset-bottom) 安全間距），並適配 Tablet / Desktop。
-# 2. 頂部雙列導航：第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt；第二行配置 ➕ Project 管理彈窗
-#    （新建、改名、刪除）＋ 自訂 Project（配 Close 暫時收起與 Clear 徹底刪除雙掣）。
+# 2. 頂部雙列導航：第一行滿版顯示 📝 Record、💬 Consultant、🖼️ Image to Txt、📌 TO-DO；第二行配置
+#    ➕ Project 管理彈窗（新建、改名、刪除）＋ 自訂 Project（配 Close 暫時收起與 Clear 徹底刪除雙掣）。
 # 3. 底部三層順手排版：
 #    - 查詢列（僅 Record 顯示）：🥗 Diet、🩺 Body、💸 Expense、✨ Skin、📦 Inventory。
 #    - 操作與媒體列（緊貼輸入框上方）：📸（直接影相）、🖼️（相冊多選）、📋 Copy（無彈窗靜音複製最新回覆，
@@ -93,6 +103,7 @@
 #    - medical record ：[日期, 類別(Body Measurement/Vital Signs/Lab Result), 指標名稱, 帶單位數值]
 #    - skin care      ：[日期, 時段(早/晚), 護膚品/面膜, 美容儀及模式, 皮膚狀況摘要]
 #    - Inventory      ：[日期, 項目, 出入庫數量(+/-), 單位, 剩餘]
+#    - to-do          ：[執行時間(YYYY-MM-DD HH:MM), 事項內容, 狀態(todo/done), 建立時間]
 #    - chat_logs      ：[ProjectID, Project名, 人設指令, 角色(u/b/sys), 內容, 時間]
 #    - targets（選填）：[指標關鍵字(protein/iron/water/kcal), 目標數值]
 # ==============================================================================
@@ -751,6 +762,55 @@ def get_recent_30d_records(sh, hk_now):
 
 
 
+# === [PART 5A3/9] START ===
+# 【功能備註】Genie TO-DO 4欄讀寫、Append-Only狀態合併、標題過濾與上限30條排序引擎
+def _norm_todo_dt(val):
+    s = str(val or "").strip()
+    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
+    if m_iso:
+        dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
+        return dt.strftime("%Y-%m-%d %H:%M")
+    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?", s)
+    if m:
+        hh = int(m.group(4)) if m.group(4) else 23
+        mm = int(m.group(5)) if m.group(5) else 59
+        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d} {hh:02d}:{mm:02d}"
+    return s
+
+def get_genie_todos(sh):
+    ws = get_ws_ci(sh, "to-do")
+    if not ws:
+        return []
+    latest_map = {}
+    for idx, r in enumerate(ws.get_all_values(), start=1):
+        if not isinstance(r, list) or len(r) < 2:
+            continue
+        c0, task_txt = col_val(r, 0), col_val(r, 1)
+        if c0.startswith("執行時間") or task_txt.startswith("事項內容") or not task_txt:
+            continue
+        status = col_val(r, 2).lower() or "todo"
+        dt_s = _norm_todo_dt(c0)
+        created_s = col_val(r, 3)
+        key = f"{dt_s}|{task_txt}"
+        latest_map[key] = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
+    active = [v for v in latest_map.values() if v["status"] != "done"]
+    done_list = [v for v in latest_map.values() if v["status"] == "done"]
+    active.sort(key=lambda x: x["due"])
+    return (active + done_list[-6:])[:30]
+
+def append_genie_todos(sh, rows):
+    ws = get_ws_ci(sh, "to-do")
+    if not ws:
+        ws = sh.add_worksheet(title="to-do", rows=1000, cols=4)
+        ws.append_row(["執行時間(YYYY-MM-DD HH:MM)", "事項內容", "狀態(todo/done)", "建立時間"], value_input_option="USER_ENTERED")
+    for r in rows:
+        ws.append_row(r, value_input_option="USER_ENTERED")
+# === [PART 5A3/9] END ===
+
+
+
+
+
 
 # === [PART 5B/9] START ===
 # 【功能備註】Record 路由分流與五大分頁結構化解析引擎（B段：模式分流、確認/取消、五大查詢直出與含Inventory單位自動換算Prompt）
@@ -884,9 +944,8 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（底部三層：統計查詢列、相機/相冊/Copy/確認取消操作列、純文字輸入列）
+# 【功能備註】前端網頁結構與全平台自適應介面（底部三層配置 ＋ 頂列TO-DO互動打勾彈窗與今日暖焦糖高亮）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#1e293b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -925,9 +984,10 @@ input[type=text]{flex:1;min-width:0;height:clamp(38px,5dvh,46px);padding:0 15px;
 button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer;transition:filter .15s}
 button.send:hover{filter:brightness(1.12)}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.82);z-index:50;display:none;align-items:center;justify-content:center;padding:16px}
-.modal{width:100%;max-width:480px;max-height:82dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
-.modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
-.modal-bd{padding:12px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.modal{width:100%;max-width:480px;max-height:84dvh;background:#1e293b;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.modal-hd{padding:12px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
+.td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a}
+.modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
 .p-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .p-info{flex:1;min-width:0;cursor:pointer}
 .p-title{font-weight:600;font-size:14px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -936,6 +996,13 @@ button.send:hover{filter:brightness(1.12)}
 .p-btn{background:#334155;color:#fff;border:none;border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer}
 .p-btn.del{background:#991b1b}
 .new-btn{background:#9a5b13;color:#fef3c7;border:1px solid #d97706;border-radius:12px;padding:11px;font-weight:700;font-size:14px;cursor:pointer;text-align:center}
+.td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
+.td-item.today{background:#2a1808;border-color:#d97706}
+.td-chk{font-size:19px;line-height:1;flex-shrink:0}
+.td-prefix{width:96px;flex-shrink:0;font-size:15px;font-weight:600;color:#fbbf24;white-space:nowrap}
+.td-item.today .td-prefix{color:#fde68a}
+.td-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
+.td-item.done{opacity:.45;text-decoration:line-through}
 </style></head><body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
@@ -959,8 +1026,20 @@ button.send:hover{filter:brightness(1.12)}
     <div class="modal-bd" id="projList"></div>
   </div>
 </div>
+<div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
+  <div class="modal">
+    <div class="modal-hd"><span>📌 TO-DO</span><button class="p-btn" onclick="closeTodoModal()">✕</button></div>
+    <div class="td-add-box">
+      <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
+      <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
+    </div>
+    <div class="modal-bd" id="todoList">⏳ 載入中...</div>
+  </div>
+</div>
 """
 # === [PART 6/9] END ===
+
+
 
 
 
@@ -1244,9 +1323,8 @@ function openProjectManager(){
 
 
 
-
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：載入還原Record最後10條對話、頂列三掣、Record查詢列與操作列、無彈窗靜音複製）
+# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列含TO-DO四掣與聊天按鈕渲染）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1338,6 +1416,12 @@ function renderTabs(){
       fixedBox.appendChild(b);
     }
   });
+  let tdTab = document.createElement("button");
+  tdTab.className = "tab";
+  tdTab.innerText = "📌 TO-DO";
+  tdTab.onclick = openTodoModal;
+  fixedBox.appendChild(tdTab);
+
   let add = document.createElement("button");
   add.className = "tab add";
   add.innerText = "➕ Project";
@@ -1416,6 +1500,82 @@ function copyLastBotMsg(btn){
     if(btn){ btn.innerText = "✅ 已複製！"; setTimeout(() => { btn.innerText = origLabel; }, 1500); }
   });
 }
+"""
+# === [PART 7C/9] END ===
+
+
+
+
+
+# === [PART 7D/9] START ===
+# 【功能備註】前端核心引擎（D段：TO-DO彈窗動態日期標題、兩位數補零對齊、今日暖焦糖高亮與雙向Tick/Untick切換）
+HTML_JS_1D = """
+function closeTodoModal(){ document.getElementById("todoModal").style.display = "none"; }
+function splitTodoDisplay(raw){
+  let s = String(raw || "").trim().replace(/^(\d)號/, "0$1號");
+  let m = s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
+  if(m) return {prefix: m[1].replace(/\s+/g, " "), title: m[2] || ""};
+  return {prefix: "", title: s};
+}
+function renderTodoItems(list){
+  let box = document.getElementById("todoList");
+  if(!list.length){ box.innerHTML = "<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>"; return; }
+  box.innerHTML = "";
+  let now = new Date();
+  let tdPref = String(now.getDate()).padStart(2, "0") + "號";
+  let tdYmd = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+  list.forEach(it => {
+    let isDone = it.status === "done";
+    let parts = splitTodoDisplay(it.task);
+    let isToday = (parts.prefix && parts.prefix.startsWith(tdPref)) || (String(it.due || "").startsWith(tdYmd));
+    let row = document.createElement("div");
+    row.className = "td-item" + (isToday && !isDone ? " today" : "") + (isDone ? " done" : "");
+    row.innerHTML = "<div class='td-chk'>" + (isDone ? "✅" : "⬜") + "</div>" + (parts.prefix ? "<div class='td-prefix'></div>" : "") + "<div class='td-title'></div>";
+    if(parts.prefix) row.querySelector(".td-prefix").innerText = parts.prefix;
+    row.querySelector(".td-title").innerText = parts.title;
+    row.onclick = async () => {
+      isDone = !isDone;
+      row.classList.toggle("done", isDone);
+      row.classList.toggle("today", isToday && !isDone);
+      row.querySelector(".td-chk").innerText = isDone ? "✅" : "⬜";
+      await fetch("/api/todo_toggle", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({pin: pin, due: it.due, task: it.task, status: isDone ? "done" : "todo", created: it.created})
+      });
+    };
+    box.appendChild(row);
+  });
+}
+async function openTodoModal(){
+  let m = document.getElementById("todoModal"), box = document.getElementById("todoList"), hd = m.querySelector(".modal-hd span");
+  let now = new Date();
+  if(hd) hd.innerText = "📌 To-Do " + now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
+  m.style.display = "flex"; box.innerHTML = "⏳ 載入中...";
+  try {
+    let r = await fetch("/api/todos?pin=" + encodeURIComponent(pin || ""));
+    let d = await r.json();
+    renderTodoItems(d.todos || []);
+  } catch(e) { box.innerHTML = "⚠️ 載入失敗：" + e.message; }
+}
+async function addTodoInModal(){
+  let inp = document.getElementById("tdInp"), btn = document.getElementById("tdAddBtn"), val = inp.value.trim();
+  if(!val || btn.disabled) return;
+  btn.disabled = true; let sec = 0; btn.innerText = "⏳ 0s";
+  let iv = setInterval(() => { sec++; btn.innerText = "⏳ " + sec + "s"; }, 1000);
+  try {
+    let r = await fetch("/api/todo_add", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({pin: pin, text: val})
+    });
+    let d = await r.json();
+    clearInterval(iv); btn.disabled = false; btn.innerText = "➕ 新增";
+    if(!r.ok || d.error) throw new Error(d.error || "新增失敗");
+    inp.value = "";
+    renderTodoItems(d.todos || []);
+  } catch(e) { clearInterval(iv); btn.disabled = false; btn.innerText = "➕ 新增"; alert("⚠️ " + e.message); }
+}
 
 loadAll(false);
 </script>
@@ -1423,18 +1583,16 @@ loadAll(false);
 </html>
 """
 
-HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C
+HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C + HTML_JS_1D
 HTML_APP = HTML_HEAD + HTML_JS_1
-# === [PART 7C/9] END ===
-
-
+# === [PART 7D/9] END ===
 
 
 
 
 
 # === [PART 9/9] START ===
-# 【功能備註】Flask 伺服器 API 路由與啟動入口（處理前端對話、專案建立/改名/刪除、PWA 圖示與伺服器啟動）
+# 【功能備註】Flask 伺服器 API 路由與啟動入口（含TO-DO讀取/新增/雙向Tick-Untick、專案管理、PWA圖示與伺服器啟動）
 def build_genie_png():
     import zlib, struct, math
     w, h = 192, 192
@@ -1484,7 +1642,7 @@ def build_genie_png():
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
     ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+    return b"\x89PNG\(\r\\)n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
 def check_pin(req_pin):
     expected = os.environ.get("APP_PIN", "").strip()
@@ -1521,6 +1679,66 @@ def api_dash():
         return jsonify({"projects": projects})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+@app.route("/api/todos")
+def api_todos():
+    if not check_pin(request.args.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
+    try:
+        sh = get_sheet()
+        return jsonify({"todos": get_genie_todos(sh)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/todo_add", methods=["POST"])
+def api_todo_add():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
+    txt = str(data.get("text", "")).strip()
+    if not txt:
+        return jsonify({"error": "請輸入待辦事項"}), 400
+    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
+    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
+    wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
+    cal_map = []
+    for i in range(8):
+        d = hk_now + timedelta(days=i)
+        tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
+        cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
+    sys_p = (
+        '你係短期7日隨手待辦拆解助手。必須嚴格對照「未來7日精準日曆」換算日期與星期，輸出純 JSON：'
+        '{"todos":[{"due":"YYYY-MM-DD HH:MM","task":"XX號 星期X 事項內容"}]}。'
+        '規則：task 必須統一為兩位數日期「XX號 星期幾 事項」（如「03號 星期四 買洗頭水」）；'
+        'due 則為對應日期＋排序時間（朝早09:00、中午12:30、下午15:00、傍晚18:00、晚/今晚20:00、無指定時間23:59）。'
+    )
+    try:
+        user_p = f"{sys_p}\n\n目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
+        raw_j = call_gemini_smart([user_p], use_search=False, json_mode=True).strip()
+        if raw_j.startswith("```"):
+            raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
+        parsed = json.loads(raw_j)
+        items = parsed.get("todos") or [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": txt}]
+        rows = [[it.get("due", ts_full), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
+        sh = get_sheet()
+        append_genie_todos(sh, rows)
+        return jsonify({"todos": get_genie_todos(sh)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/todo_toggle", methods=["POST"])
+def api_todo_toggle():
+    data = request.get_json(silent=True) or {}
+    if not check_pin(data.get("pin")):
+        return jsonify({"error": "Unauthorized"}), 401
+    new_status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
+    due_s = str(data.get("due", "")).strip()
+    task_s = str(data.get("task", "")).strip()
+    created_s = str(data.get("created", "")).strip()
+    if task_s:
+        sh = get_sheet()
+        append_genie_todos(sh, [[due_s, task_s, new_status, created_s]])
+    return jsonify({"ok": True})
 
 @app.route("/api/new_proj", methods=["POST"])
 def api_new_proj():
@@ -1573,4 +1791,9 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 9/9] END ===
+
+
+
+
+
 
