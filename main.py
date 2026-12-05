@@ -1114,12 +1114,9 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
-
-
-# === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（全白無Logo啟動、電腦白底黑字/手機黑底白字、+Project全屏Fit-to-Screen）
-HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+# === [PART 6A/9] START ===
+# 【功能備註】前端網頁基礎頭與手機深色主題CSS（A段：全白啟動、手機黑底白字與固定app-shell結構）
+HTML_CSS_BASE = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -1149,13 +1146,21 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .act-bar.top-bd{border-top:1px solid #334155}
 .act-btns{flex:1;min-width:0;display:flex;gap:clamp(5px,1vw,10px)}
 .chip{flex:1;min-width:0;padding:0 4px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis}
-.chip.danger{background:#991b1b;color:#fff}
-.chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
+.chip.danger{background:#991b1b;color:#fff}.chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
 .inp{flex-shrink:0;width:100%;display:flex;gap:clamp(6px,1.2vw,12px);padding:4px clamp(8px,1.5vw,16px) calc(8px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
 .ico-btn{height:clamp(30px,4.2dvh,42px);padding:0 clamp(10px,1.5vw,14px);font-size:clamp(15px,2dvh,18px);cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#f8fafc}
 .badge{position:absolute;top:-5px;right:-4px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
 input[type=text]{flex:1;min-width:0;height:clamp(38px,5dvh,46px);padding:0 15px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:clamp(14.5px,1.9dvh,16px)}
 button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer}
+"""
+# === [PART 6A/9] END ===
+
+
+
+
+# === [PART 6B/9] START ===
+# 【功能備註】彈窗樣式（+Project全屏Fit-to-Screen、To-Do卡片）與電腦白底黑字雙主題CSS（B段）
+HTML_CSS_MODAL_PC = """
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.75);z-index:50;display:none;align-items:center;justify-content:center;padding:12px}
 #projModal{padding:0}
 .modal{width:94vw;max-width:560px;max-height:86dvh;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
@@ -1198,7 +1203,16 @@ html.is-pc .td-item.today{background:#fffbeb !important;border-color:#d97706 !im
 html.is-pc .td-prefix{color:#b45309 !important}
 html.is-pc .td-item.today .td-prefix{color:#9a5b13 !important}
 html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
-</style></head><body><div class="app-shell">
+</style></head>
+"""
+# === [PART 6B/9] END ===
+
+
+
+
+# === [PART 6C/9] START ===
+# 【功能備註】網頁主體HTML結構（頂部導航、聊天區、底部三層操作列、Project全屏彈窗與To-Do彈窗）及HTML_HEAD拼合（C段）
+HTML_BODY = """<body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
   <div class="tabs-row" id="projTabs"></div>
@@ -1222,8 +1236,19 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
   </div>
 </div>
 <div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
+  <div class="modal">
+    <div class="modal-hd"><span>📌 To-Do</span><button class="p-btn" onclick="closeTodoModal()">✕</button></div>
+    <div class="td-add-box">
+      <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
+      <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
+    </div>
+    <div class="modal-bd" id="todoList">⏳ 載入中...</div>
+  </div>
+</div>
+"""
 
-
+HTML_HEAD = HTML_CSS_BASE + HTML_CSS_MODAL_PC + HTML_BODY
+# === [PART 6C/9] END ===
 
 
 
