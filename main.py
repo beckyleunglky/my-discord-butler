@@ -1116,8 +1116,9 @@ def process_message(user_id, text, imgs, proj):
 
 
 
+
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（全白無Logo啟動、電腦白底黑字/手機黑底白字精準切換）
+# 【功能備註】前端網頁結構與全平台自適應介面（全白無Logo啟動、電腦白底黑字/手機黑底白字、+Project全屏Fit-to-Screen）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1133,9 +1134,10 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px);display:flex;flex-direction:column;gap:clamp(6px,0.9dvh,10px);z-index:10}
 .tabs-row{display:flex;gap:clamp(5px,1vw,10px);align-items:center;width:100%}
 #fixedTabs .tab{flex:1;min-width:0;padding:0 4px}
-#projTabs{flex-wrap:wrap}
+#projTabs{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+#projTabs::-webkit-scrollbar{display:none}
 .tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(11.5px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
-.tab:hover,.chip:hover,.ico-btn:hover{filter:brightness(1.1)}
+.tab:hover,.chip:hover,.ico-btn:hover{filter:brightness(1.08)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
 .tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border:1px solid #d97706 !important;font-weight:600}
 .tab.add{background:#334155;color:#f8fafc;border:1px solid #475569;font-weight:600}
@@ -1155,18 +1157,20 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 input[type=text]{flex:1;min-width:0;height:clamp(38px,5dvh,46px);padding:0 15px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:clamp(14.5px,1.9dvh,16px)}
 button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 clamp(14px,2.2vw,22px);border-radius:999px;font-size:clamp(14px,1.8dvh,15.5px);font-weight:600;cursor:pointer}
 .modal-bg{position:fixed;inset:0;background:rgba(2,6,23,.75);z-index:50;display:none;align-items:center;justify-content:center;padding:12px}
-.modal{width:94vw;max-width:560px;max-height:88dvh;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
-.modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px}
-.td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a}
-.modal-bd{padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}
-.p-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+#projModal{padding:0}
+.modal{width:94vw;max-width:560px;max-height:86dvh;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+#projModal .modal{width:100vw;max-width:960px;height:100dvh;max-height:100dvh;border-radius:0;border:none;border-left:1px solid #334155;border-right:1px solid #334155}
+.modal-hd{padding:14px 16px;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:16px;flex-shrink:0}
+.td-add-box{padding:10px 14px;border-bottom:1px solid #334155;display:flex;gap:8px;background:#0f172a;flex-shrink:0}
+.modal-bd{flex:1;padding:14px 16px calc(16px + env(safe-area-inset-bottom));overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.p-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:13px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .p-info{flex:1;min-width:0;cursor:pointer}
-.p-title{font-weight:600;font-size:15px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.p-sub{font-size:12.5px;color:#94a3b8;margin-top:3px}
-.p-acts{display:flex;gap:6px;flex-shrink:0}
-.p-btn{background:#334155;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:13px;cursor:pointer}
+.p-title{font-weight:600;font-size:15.5px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-sub{font-size:13px;color:#94a3b8;margin-top:3px}
+.p-acts{display:flex;gap:8px;flex-shrink:0}
+.p-btn{background:#334155;color:#fff;border:none;border-radius:8px;padding:7px 11px;font-size:13px;cursor:pointer}
 .p-btn.del{background:#991b1b}
-.new-btn{background:#9a5b13;color:#fef3c7;border:1px solid #d97706;border-radius:12px;padding:13px;font-weight:700;font-size:15px;cursor:pointer;text-align:center}
+.new-btn{background:#9a5b13;color:#fef3c7;border:1px solid #d97706;border-radius:12px;padding:14px;font-weight:700;font-size:15.5px;cursor:pointer;text-align:center;flex-shrink:0}
 .td-item{background:#0f172a;border:1px solid #334155;border-radius:12px;padding:11px 12px;display:flex;align-items:center;gap:10px;cursor:pointer;font-variant-numeric:tabular-nums}
 .td-item.today{background:#2a1808;border-color:#d97706}
 .td-chk{font-size:19px;line-height:1;flex-shrink:0}
@@ -1180,7 +1184,9 @@ html.is-pc .app-shell{background:#ffffff !important;border-left:1px solid #e2e8f
 html.is-pc .tabs-wrap,html.is-pc .bar,html.is-pc .act-bar,html.is-pc .inp{background:#f8fafc !important;border-color:#e2e8f0 !important}
 html.is-pc #chat{background:#ffffff !important}
 html.is-pc .tab,html.is-pc .ico-btn,html.is-pc input[type=text]{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
+html.is-pc .tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border-color:#d97706 !important}
 html.is-pc .tab.add,html.is-pc .chip{background:#e2e8f0 !important;color:#0f172a !important}
+html.is-pc .chip.ok{background:#9a5b13 !important;color:#fef3c7 !important}
 html.is-pc .chip.danger{background:#dc2626 !important;color:#ffffff !important}
 html.is-pc .u{background:#fef3c7 !important;color:#78350f !important;border-color:#f59e0b !important}
 html.is-pc .b{background:#f1f5f9 !important;color:#0f172a !important;border-color:#e2e8f0 !important}
@@ -1216,22 +1222,6 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
   </div>
 </div>
 <div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
-  <div class="modal">
-    <div class="modal-hd"><span>📌 To-Do</span><button class="p-btn" onclick="closeTodoModal()">✕</button></div>
-    <div class="td-add-box">
-      <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
-      <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
-    </div>
-    <div class="modal-bd" id="todoList">⏳ 載入中...</div>
-  </div>
-</div>
-"""
-# === [PART 6/9] END ===
-
-
-
-
-
 
 
 
