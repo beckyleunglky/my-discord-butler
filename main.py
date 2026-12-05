@@ -5,27 +5,28 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
-#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5A3/5B/5C/5D/9、PART 7A/7B/7C/7D/9），每段加上清晰起止標記
+#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5A3/5A4/5B/5C/5D/9、PART 7A/7B/7C/7D/9），每段加上清晰起止標記
 #    （# === [PART X/9] START/END ===）與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），
-#    中間插入才用數字（如 5A2、5A3）。
+#    中間插入才用數字（如 5A2、5A3、5A4）。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（無 PART 8）：
-#    - PART 1/9                ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
-#    - PART 2A & 2B/9          ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
-#    - PART 3/9                ：雲端專案與 chat_logs 6 欄資料庫操作。
-#    - PART 4A/4B/4C/9         ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
-#                                新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat/Project 聯網問答
-#                                （去八股開場白、禁用 ### 與 *** 繁雜符號）。
-#    - PART 5A/5A2/5A3/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、零AI消耗快速查詢（Diet/Body/Expense/
-#                                Skin/Inventory）、近30日五大分頁明細問答、to-do 4欄讀寫（無日期支援與修改刪除）、
-#                                餐飲vs食材分流、漏填付款方式追問、1.2.3.編號預覽與指定編號修改。
-#    - PART 6/9                ：全平台自適應雙主題網頁（HTML_HEAD：純白載入底、電腦白底黑字/電話黑底白字、
-#                                滿屏大尺寸彈窗、To-Do ✏️ 修改掣與暖焦糖高亮樣式）。
-#    - PART 7A/7B/7C/7D/9      ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
-#                                Record 本地最後 10 條對話記憶、頂列精簡四掣及彈窗編輯/雙向 Tick/Untick 邏輯）。
-#    - PART 9/9                ：Flask API 路由（純白 manifest、/api/dash、/api/chat、/api/todos、/api/todo_add、
-#                                /api/todo_edit、/api/todo_toggle、專案管理路由與伺服器啟動入口）。
+#    - PART 1/9                    ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
+#    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
+#    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作。
+#    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
+#                                    新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat/Project 聯網問答
+#                                    （去八股開場白、禁用 ### 與 *** 繁雜符號）。
+#    - PART 5A/5A2/5A3/5A4/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、入表自動回報#列號、零AI消耗快速查詢
+#                                    （Diet/Body/Expense/Skin/Inventory）、近30日明細問答、to-do 4欄讀寫、
+#                                    #列號區間查詢（如 intake #100-#110）與已入表修改/刪除、餐飲vs食材分流、
+#                                    漏填付款方式追問、1.2.3.編號預覽與指定編號修改。
+#    - PART 6/9                    ：全平台自適應雙主題網頁（HTML_HEAD：全白無Logo啟動、透過 hover/pointer 與
+#                                    maxTouchPoints 精準識別電腦白底黑字/手機黑底白字、滿屏大彈窗、To-Do ✏️ 修改掣）。
+#    - PART 7A/7B/7C/7D/9          ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
+#                                    Record 本地最後 10 條對話記憶、頂列精簡四掣及彈窗編輯/雙向 Tick/Untick 邏輯）。
+#    - PART 9/9                    ：Flask API 路由（純白 manifest、/api/dash、/api/chat、/api/todos、/api/todo_add、
+#                                    /api/todo_edit、/api/todo_toggle、專案管理路由與伺服器啟動入口）。
 #
 # 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
@@ -47,7 +48,10 @@
 #      用戶直接回覆付款方式即自動補齊並出預覽。
 #    - 編號預覽與指定修改（PENDING_RECORDS）：預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」（自動重算總計）、
 #      「刪 1」或帶「不 / 唔 / no / 改 / 刪」自然語言修改上一張預覽。
-#    - 預覽與寫入直接顯示五大實際分頁名稱：intake、accounting、medical record、skin care、Inventory。
+#    - 已入表紀錄 #列號 區間查詢與修改/刪除（PART 5A4/9）：
+#      • 正式入表時自動回報寫入的試算表列號（如 `intake #112、accounting #48`）。
+#      • 零 AI 消耗直接調閱：`intake #100-#110`、`accounting #48`、`查紀錄`。
+#      • 精準修改/刪除已入表資料：`改 accounting #48 總計 110`、`刪 intake #105`（透過 GAS update / delete 執行）。
 #    - 零 AI 消耗五大快捷查詢（查詢列固定順序）：
 #      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
 #      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
@@ -56,7 +60,7 @@
 #      • 📦 Inventory：各物品最新存貨餘數（自動帶出單位如盒/粒/支）。
 #    - 近 30 日 record 自然語言查詢：凡輸入純問句且無可入表項目時，自動讀取五大分頁最近 30 日明細問答。
 #    - 出入庫與單位規則：Inventory（嚴格 5 欄：[日期, 項目, 出入庫數量, 單位, 剩餘]）僅在明確提及
-#      「入庫」（正數）或「出庫」（負數）時觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒）並沿用歷史單位。
+#      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒）並沿用歷史單位。
 #    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
 # 2. 📌 To-Do 隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
@@ -73,8 +77,8 @@
 #
 # 四、前端 UI/UX 保留項目
 # ------------------------------------------------------------------------------
-# 1. 雙平台雙主題自適應：啟動與 manifest 採用純白背景（#ffffff，無置中 Logo 閃屏）；寬屏電腦（>=768px）自動切換
-#    為純白底黑字清爽介面；窄屏手機（<768px）保持深色黑底白字護眼介面，height: 100dvh 貼齊螢幕可視高度。
+# 1. 雙平台雙主題自適應：啟動與 manifest 採用純白背景（#ffffff，移除置中 Logo 閃屏）；透過 hover/pointer 與
+#    maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機/觸控裝置保持深色黑底白字。
 # 2. 頂部雙列導航：第一行滿版顯示精簡四掣（📝 Record、💬 Chat、🖼️ To Txt、📌 To-Do）；第二行配置
 #    ➕ Project 滿屏大彈窗（94vw × 88dvh，新建、改名、刪除）＋ 自訂 Project（配 Close 與 Clear 雙掣）。
 # 3. 底部三層順手排版：查詢列（僅 Record 顯示）＋ 操作與媒體列（📸/🖼️/📋 Copy/✅ Confirm/🗑️ Cancel）＋ 輸入列。
@@ -85,8 +89,10 @@
 # 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
 #    依賴套件（requirements.txt）：flask, google-genai, requests, pytz。
 # 2. 必填環境變數：GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_PROTEIN / IRON / WATER / KCAL。
-# 3. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
+# 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
+# 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
 # ==============================================================================
+
 
 
 
@@ -983,22 +989,22 @@ def process_message(user_id, text, imgs, proj):
         return handle_inventory_query(sh)
 
     prev_pending = PENDING_RECORDS.get(user_id)
-    prev_numbered = build_numbered_preview_lines(prev_pending, sh, hk_now) if prev_pending else []
     is_edit_pending = bool(prev_pending) and (
         any(k in low_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
         or bool(re.match(r"^[1-9]\d*\s*", clean_txt))
         or any(ex.get("payment", "") == "" for ex in (prev_pending.get("accounting") or []))
     )
     prev_ctx = (
-        f"\n【上一筆待確認預覽（含編號明細）】:\n" + "\n".join(prev_numbered)
-        + f"\n原始JSON：{json.dumps(prev_pending, ensure_ascii=False)}\n"
+        f"\n【上一筆待確認預覽（按順序對應編號 1, 2, 3...）】:\n"
+        f"{json.dumps(prev_pending, ensure_ascii=False)}\n"
     ) if prev_pending else ""
     if is_edit_pending:
         prev_ctx += (
             "【強制修改/補全指令】：用戶正在修改上述待確認預覽，或補充漏填的付款方式（payment）：\n"
-            "1. 若用戶指定編號（如「改 2 單價 53.1」或「刪 1」），精準修改或刪除該編號對應項目，完整保留其餘項目。\n"
-            "2. 若用戶補充付款方式（如「八達通」、「Red」、「Earn more」、「現金」），填入 accounting 空白的 payment 欄位。\n"
-            "3. 若修改 accounting 的「單價（unit_price）」或「數量（qty）」，自動重算 total = qty * unit_price；若改 total 則重算 unit_price = total / qty。\n"
+            "1. 預覽編號順序為：先依序排列 intake 項目，接著排列 accounting 項目，再依序 medical、skincare、inventory。\n"
+            "2. 若用戶指定編號（如「改 2 單價 53.1」或「刪 1」），精準修改或刪除該編號對應項目，完整保留其餘項目。\n"
+            "3. 若用戶補充付款方式（如「八達通」、「Red」、「Earn more」、「現金」），填入 accounting 空白的 payment 欄位。\n"
+            "4. 若修改 accounting 的「單價（unit_price）」或「數量（qty）」，自動重算 total = qty * unit_price；若改 total 則重算 unit_price = total / qty。\n"
         )
 
     prompt = (
@@ -1024,6 +1030,7 @@ def process_message(user_id, text, imgs, proj):
         f"{prev_ctx}"
     )
 # === [PART 5B/9] END ===
+
 
 
 
@@ -1059,14 +1066,15 @@ def process_message(user_id, text, imgs, proj):
 
     
 
+
 # === [PART 5D/9] START ===
-# 【功能備註】五大分頁編號預覽卡片生成與漏填付款方式追問（支援1.2.3.編號修改與追問payment）
-def build_numbered_preview_lines(parsed, sh, hk_now):
-    lines = []
+# 【功能備註】五大分頁編號預覽卡片生成與漏填付款方式追問（直接回傳編號預覽清單）
+    PENDING_RECORDS[user_id] = parsed
+    item_lines = []
     idx = 1
     for it in parsed.get("intake") or []:
         p_txt = f" ({it.get('portion')})" if it.get("portion") else ""
-        lines.append(f"{idx}. 🍽️ [intake] {it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
+        item_lines.append(f"{idx}. 🍽️ [intake] {it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
         idx += 1
     for ex in parsed.get("accounting") or []:
         qty = safe_float(ex.get("qty", 1), 1.0)
@@ -1074,17 +1082,17 @@ def build_numbered_preview_lines(parsed, sh, hk_now):
         tot = safe_float(ex.get("total", 0)) or round(qty * up, 2)
         pay_val = str(ex.get("payment", "")).strip()
         pay = f" [{pay_val}]" if pay_val else " [⚠️未填付款方式]"
-        lines.append(f"{idx}. 💸 [accounting] [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
+        item_lines.append(f"{idx}. 💸 [accounting] [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
         idx += 1
     for m in parsed.get("medical") or []:
-        lines.append(f"{idx}. 🩺 [medical record] [{m.get('category')}] {m.get('item')} — {m.get('value')}")
+        item_lines.append(f"{idx}. 🩺 [medical record] [{m.get('category')}] {m.get('item')} — {m.get('value')}")
         idx += 1
     for sc in parsed.get("skincare") or []:
         per = sc.get("period") or ("晚" if hk_now.hour >= 17 else "早")
         prod = sc.get("products") or "（純膚況紀錄）"
         dev = f" | 儀器：{sc.get('device_mode')}" if sc.get("device_mode") else ""
         cond = f" | 膚況：{sc.get('condition')}" if sc.get("condition") else ""
-        lines.append(f"{idx}. ✨ [skin care]（{per}）{prod}{dev}{cond}")
+        item_lines.append(f"{idx}. ✨ [skin care]（{per}）{prod}{dev}{cond}")
         idx += 1
     if parsed.get("inventory"):
         cur_bal, cur_units = get_inventory_info(sh)
@@ -1095,12 +1103,9 @@ def build_numbered_preview_lines(parsed, sh, hk_now):
                 u = str(mv.get("unit", "")).strip() or cur_units.get(iname, "")
                 after = round(cur_bal.get(iname, 0.0) + d, 2)
                 sign = "+" if d > 0 else ""
-                lines.append(f"{idx}. 📦 [Inventory] {iname}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
+                item_lines.append(f"{idx}. 📦 [Inventory] {iname}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
                 idx += 1
-    return lines
 
-    PENDING_RECORDS[user_id] = parsed
-    item_lines = build_numbered_preview_lines(parsed, sh, hk_now)
     missing_pay = any(not str(ex.get("payment", "")).strip() for ex in (parsed.get("accounting") or []))
     if missing_pay:
         return "⚠️ 請補充 **付款方式（payment method）**（如八達通 / Red / TB / Earn more / 現金）：\n" + "\n".join(item_lines)
@@ -1111,18 +1116,16 @@ def build_numbered_preview_lines(parsed, sh, hk_now):
 
 
 
-
-
 # === [PART 6/9] START ===
-# 【功能備註】前端網頁結構與全平台自適應介面（全白載入、電腦白底黑字/電話黑底白字、大彈窗與To-Do修改掣）
+# 【功能備註】前端網頁結構與全平台自適應介面（全白無Logo啟動、電腦白底黑字/手機黑底白字精準切換）
 HTML_HEAD = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Genie">
 <link rel="icon" type="image/png" href="/icon.png">
-<link rel="apple-touch-icon" href="/icon.png">
 <link rel="manifest" href="/manifest.json">
+<script>if(window.matchMedia("(hover: hover) and (pointer: fine)").matches || navigator.maxTouchPoints===0){document.documentElement.classList.add("is-pc");}</script>
 <title>Genie</title><style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height:100dvh;overflow:hidden;position:fixed;inset:0;font-family:-apple-system,sans-serif;background:#ffffff;color:#f8fafc;display:flex;justify-content:center}
@@ -1172,31 +1175,29 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:
 .td-title{flex:1;min-width:0;font-size:15px;font-weight:600;color:#f8fafc;word-break:break-word}
 .td-edit{background:transparent;border:1px solid #475569;color:#cbd5e1;border-radius:8px;padding:4px 8px;font-size:13px;cursor:pointer;flex-shrink:0}
 .td-item.done{opacity:.45;text-decoration:line-through}
-@media (min-width:768px){
-  html,body{background:#f1f5f9;color:#0f172a}
-  .app-shell{background:#ffffff;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0}
-  .tabs-wrap,.bar,.act-bar,.inp{background:#f8fafc;border-color:#e2e8f0}
-  #chat{background:#ffffff}
-  .tab,.ico-btn,input[type=text]{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
-  .tab.add,.chip{background:#e2e8f0;color:#0f172a}
-  .chip.danger{background:#dc2626;color:#ffffff}
-  .u{background:#fef3c7;color:#78350f;border-color:#f59e0b}
-  .b{background:#f1f5f9;color:#0f172a;border-color:#e2e8f0}
-  .modal{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
-  .modal-hd,.td-add-box{background:#f8fafc;border-color:#e2e8f0}
-  .p-item,.td-item{background:#f8fafc;border-color:#cbd5e1}
-  .p-title,.td-title{color:#0f172a}
-  .td-item.today{background:#fffbeb;border-color:#d97706}
-  .td-prefix{color:#b45309}
-  .td-item.today .td-prefix{color:#9a5b13}
-  .td-edit{border-color:#cbd5e1;color:#334155}
-}
+html.is-pc,html.is-pc body{background:#f1f5f9 !important;color:#0f172a !important}
+html.is-pc .app-shell{background:#ffffff !important;border-left:1px solid #e2e8f0;border-right:1px solid #e2e8f0}
+html.is-pc .tabs-wrap,html.is-pc .bar,html.is-pc .act-bar,html.is-pc .inp{background:#f8fafc !important;border-color:#e2e8f0 !important}
+html.is-pc #chat{background:#ffffff !important}
+html.is-pc .tab,html.is-pc .ico-btn,html.is-pc input[type=text]{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
+html.is-pc .tab.add,html.is-pc .chip{background:#e2e8f0 !important;color:#0f172a !important}
+html.is-pc .chip.danger{background:#dc2626 !important;color:#ffffff !important}
+html.is-pc .u{background:#fef3c7 !important;color:#78350f !important;border-color:#f59e0b !important}
+html.is-pc .b{background:#f1f5f9 !important;color:#0f172a !important;border-color:#e2e8f0 !important}
+html.is-pc .modal{background:#ffffff !important;color:#0f172a !important;border-color:#cbd5e1 !important}
+html.is-pc .modal-hd,html.is-pc .td-add-box{background:#f8fafc !important;border-color:#e2e8f0 !important}
+html.is-pc .p-item,html.is-pc .td-item{background:#f8fafc !important;border-color:#cbd5e1 !important}
+html.is-pc .p-title,html.is-pc .td-title{color:#0f172a !important}
+html.is-pc .td-item.today{background:#fffbeb !important;border-color:#d97706 !important}
+html.is-pc .td-prefix{color:#b45309 !important}
+html.is-pc .td-item.today .td-prefix{color:#9a5b13 !important}
+html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 </style></head><body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
   <div class="tabs-row" id="projTabs"></div>
 </div>
-<div id="chat" style="background:#ffffff"></div>
+<div id="chat"></div>
 <div class="bar" id="chips"></div>
 <div class="act-bar top-bd" id="actBar">
   <label class="ico-btn" title="直接影相">📸<input type="file" id="cam" accept="image/*" capture="environment" hidden onchange="handleCam(this)"></label>
@@ -1226,6 +1227,10 @@ button.send{flex-shrink:0;height:clamp(38px,5dvh,46px);background:#9a5b13;color:
 </div>
 """
 # === [PART 6/9] END ===
+
+
+
+
 
 
 
