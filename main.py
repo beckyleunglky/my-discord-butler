@@ -1114,8 +1114,9 @@ def process_message(user_id, text, imgs, proj):
 
 
 
+
 # === [PART 6A/9] START ===
-# 【功能備註】前端網頁基礎頭與手機深色主題CSS（A段：全白啟動、手機黑底白字與固定app-shell結構）
+# 【功能備註】前端網頁基礎頭與手機深色主題CSS（A段：全白啟動、手機黑底白字與上下兩列標籤皆滿版等寬Fit-to-Screen）
 HTML_CSS_BASE = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1130,7 +1131,7 @@ html,body{margin:0;padding:0;width:100vw;max-width:100%;height:100dvh;max-height
 .app-shell{width:100%;max-width:960px;height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b}
 .tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:clamp(7px,1dvh,12px) clamp(8px,1.5vw,16px);display:flex;flex-direction:column;gap:clamp(6px,0.9dvh,10px);z-index:10}
 .tabs-row{display:flex;gap:clamp(5px,1vw,10px);align-items:center;width:100%}
-#fixedTabs .tab{flex:1;min-width:0;padding:0 4px}
+#fixedTabs .tab,#projTabs .tab{flex:1;min-width:0;padding:0 6px;overflow:hidden;text-overflow:ellipsis}
 #projTabs{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 #projTabs::-webkit-scrollbar{display:none}
 .tab,.chip{height:clamp(30px,4.2dvh,42px);display:inline-flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.6vw,18px);border-radius:999px;font-size:clamp(11.5px,1.7dvh,15px);line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
