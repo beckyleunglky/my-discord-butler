@@ -1211,20 +1211,28 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 
 
 # === [PART 6C/9] START ===
-# 【功能備註】網頁主體HTML結構（頂部導航、聊天區、底部三層操作列、Project全屏彈窗與To-Do彈窗）及HTML_HEAD拼合（C段）
+# 【功能備註】網頁主體HTML結構（頂部導航、聊天區、內嵌To-Do分頁視圖、底部三層操作列與Project全屏彈窗）及HTML_HEAD拼合（C段）
 HTML_BODY = """<body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
   <div class="tabs-row" id="projTabs"></div>
 </div>
 <div id="chat"></div>
+<div id="todoView" style="display:none;flex:1;min-height:0;flex-direction:column;overflow:hidden">
+  <div class="modal-hd"><span id="todoHdTitle">📌 To-Do</span></div>
+  <div class="td-add-box">
+    <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
+    <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
+  </div>
+  <div class="modal-bd" id="todoList">⏳ 載入中...</div>
+</div>
 <div class="bar" id="chips"></div>
 <div class="act-bar top-bd" id="actBar">
   <label class="ico-btn" title="直接影相">📸<input type="file" id="cam" accept="image/*" capture="environment" hidden onchange="handleCam(this)"></label>
   <label class="ico-btn" title="從相冊選擇">🖼️<span class="badge" id="imgBadge">0</span><input type="file" id="imgs" accept="image/*" multiple hidden onchange="updateImgBadge()"></label>
   <div class="act-btns" id="actBtns"></div>
 </div>
-<div class="inp">
+<div class="inp" id="inpBar">
   <input type="text" id="txt" placeholder="輸入訊息或紀錄..." onkeydown="if(event.key==='Enter')sendMsg()">
   <button class="send" id="sendBtn" onclick="sendMsg()">發送</button>
 </div>
@@ -1235,20 +1243,11 @@ HTML_BODY = """<body><div class="app-shell">
     <div class="modal-bd" id="projList"></div>
   </div>
 </div>
-<div class="modal-bg" id="todoModal" onclick="if(event.target===this)closeTodoModal()">
-  <div class="modal">
-    <div class="modal-hd"><span>📌 To-Do</span><button class="p-btn" onclick="closeTodoModal()">✕</button></div>
-    <div class="td-add-box">
-      <input type="text" id="tdInp" placeholder="To do..." onkeydown="if(event.key==='Enter')addTodoInModal()">
-      <button class="send" id="tdAddBtn" onclick="addTodoInModal()">➕ 新增</button>
-    </div>
-    <div class="modal-bd" id="todoList">⏳ 載入中...</div>
-  </div>
-</div>
 """
 
 HTML_HEAD = HTML_CSS_BASE + HTML_CSS_MODAL_PC + HTML_BODY
 # === [PART 6C/9] END ===
+
 
 
 
@@ -1532,12 +1531,13 @@ function openProjectManager(){
 
 
 
+
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列短名四掣與聊天按鈕渲染）
+# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列含To-Do四掣無彈窗分頁切換渲染）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
-  if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
+  if(!p || ["record", "advisor", "ocr", "todo"].includes(p.id)) return;
   if(!closedTabs.includes(p.id)){
     closedTabs.push(p.id);
     localStorage.setItem("butler_closed_tabs", JSON.stringify(closedTabs));
@@ -1548,7 +1548,7 @@ async function closeCurrentProject(){
 
 async function clearCurrentProject(){
   let p = getProj(curId);
-  if(!p || ["record", "advisor", "ocr"].includes(p.id)) return;
+  if(!p || ["record", "advisor", "ocr", "todo"].includes(p.id)) return;
   let ok = true;
   try { ok = confirm("⚠️ 確定要徹底刪除專案「" + p.name + "」及其所有雲端對話紀錄嗎？此操作無法還原！"); } catch(e) { ok = true; }
   if(!ok) return;
@@ -1597,7 +1597,7 @@ async function loadAll(keepCur = false){
         if(Array.isArray(savedRec) && savedRec.length) projects.record.msgs = savedRec.slice(-10);
       } catch(e) {}
     }
-    if(!keepCur || !getProj(curId)) curId = "record";
+    if(!keepCur || (curId !== "todo" && !getProj(curId))) curId = "record";
     renderTabs(); renderChat();
   } catch(e) {
     clearTimeout(timer);
@@ -1627,9 +1627,9 @@ function renderTabs(){
     }
   });
   let tdTab = document.createElement("button");
-  tdTab.className = "tab";
+  tdTab.className = "tab" + (curId === "todo" ? " active" : "");
   tdTab.innerText = "📌 To-Do";
-  tdTab.onclick = openTodoModal;
+  tdTab.onclick = () => { curId = "todo"; renderTabs(); renderChat(); };
   fixedBox.appendChild(tdTab);
 
   let add = document.createElement("button");
@@ -1656,8 +1656,23 @@ function makeChip(label, onclickFn, extraClass){
 }
 
 function renderChat(){
-  let p = getProj(curId) || getProj("record"), c = document.getElementById("chat");
-  let bar = document.getElementById("chips"), actBar = document.getElementById("actBar"), actBtns = document.getElementById("actBtns");
+  let c = document.getElementById("chat"), tdView = document.getElementById("todoView");
+  let bar = document.getElementById("chips"), actBar = document.getElementById("actBar"), actBtns = document.getElementById("actBtns"), inpBar = document.getElementById("inpBar");
+  if(curId === "todo"){
+    c.style.display = "none";
+    bar.style.display = "none";
+    actBar.style.display = "none";
+    if(inpBar) inpBar.style.display = "none";
+    tdView.style.display = "flex";
+    openTodoModal();
+    return;
+  }
+  tdView.style.display = "none";
+  c.style.display = "flex";
+  actBar.style.display = "flex";
+  if(inpBar) inpBar.style.display = "flex";
+
+  let p = getProj(curId) || getProj("record");
   if(!p) return;
   c.innerHTML = ""; bar.innerHTML = ""; actBtns.innerHTML = "";
   let welcome = "";
@@ -1716,10 +1731,10 @@ function copyLastBotMsg(btn){
 
 
 
+
 # === [PART 7D/9] START ===
-# 【功能備註】前端核心引擎（D段：TO-DO彈窗動態日期標題、無日期純文字顯示、修改按鈕與雙向Tick/Untick切換）
+# 【功能備註】前端核心引擎（D段：內嵌To-Do分頁動態日期標題、無日期純文字顯示、修改按鈕與雙向Tick/Untick切換）
 HTML_JS_1D = """
-function closeTodoModal(){ document.getElementById("todoModal").style.display = "none"; }
 function splitTodoDisplay(raw){
   let s = String(raw || "").trim().replace(/^(\d)號/, "0$1號");
   let m = s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
@@ -1776,10 +1791,10 @@ function renderTodoItems(list){
   });
 }
 async function openTodoModal(){
-  let m = document.getElementById("todoModal"), box = document.getElementById("todoList"), hd = m.querySelector(".modal-hd span");
+  let box = document.getElementById("todoList"), hd = document.getElementById("todoHdTitle");
   let now = new Date();
   if(hd) hd.innerText = "📌 To-Do " + now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
-  m.style.display = "flex"; box.innerHTML = "⏳ 載入中...";
+  box.innerHTML = "⏳ 載入中...";
   try {
     let r = await fetch("/api/todos?pin=" + encodeURIComponent(pin || ""));
     let d = await r.json();
@@ -1805,7 +1820,6 @@ async function addTodoInModal(){
   } catch(e) { clearInterval(iv); btn.disabled = false; btn.innerText = "➕ 新增"; alert("⚠️ " + e.message); }
 }
 
-document.getElementById("chat").style.background = "";
 loadAll(false);
 </script>
 </body>
@@ -1815,6 +1829,7 @@ loadAll(false);
 HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C + HTML_JS_1D
 HTML_APP = HTML_HEAD + HTML_JS_1
 # === [PART 7D/9] END ===
+
 
 
 
