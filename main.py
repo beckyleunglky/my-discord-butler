@@ -511,7 +511,7 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
 
 # === [PART 5A/9] START ===
-# 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：Inventory 5欄[日期,項目,出入庫數量,單位,剩餘]與正式寫入Google Sheets）
+# 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：Inventory 5欄與正式寫入Google Sheets並自動回報#列號）
 PENDING_RECORDS = {}
 
 def get_inventory_info(sh):
@@ -547,6 +547,12 @@ def handle_inventory_query(sh):
         lines.append(f"• {item}：{rem:g}{u}")
     return "\n".join(lines)
 
+def _fmt_row_tag(sheet_name, start_r, count):
+    if count <= 0:
+        return ""
+    end_r = start_r + count - 1
+    return f"{sheet_name} #{start_r}" if count == 1 else f"{sheet_name} #{start_r}-#{end_r}"
+
 def commit_pending_to_sheets(sh, data, hk_now):
     date_str = hk_now.strftime("%Y-%m-%d")
     time_str = hk_now.strftime("%H:%M")
@@ -556,6 +562,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
     intakes = data.get("intake") or []
     if intakes:
         ws = get_ws_ci(sh, "intake") or sh.add_worksheet(title="intake", rows=1000, cols=7)
+        start_r = len(ws.get_all_values()) + 1
         for it in intakes:
             p_val = safe_float(it.get("protein", 0))
             fe_val = safe_float(it.get("iron", 0))
@@ -567,11 +574,12 @@ def commit_pending_to_sheets(sh, data, hk_now):
                 date_str, time_str, it.get("item", ""), portion,
                 f"{p_val:g}g", f"{fe_val:g}mg", f"{kcal_val:g}kcal"
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"intake {len(intakes)} 筆")
+        saved_notes.append(_fmt_row_tag("intake", start_r, len(intakes)))
 
     expenses = data.get("accounting") or []
     if expenses:
         ws = get_ws_ci(sh, "accounting") or sh.add_worksheet(title="accounting", rows=1000, cols=7)
+        start_r = len(ws.get_all_values()) + 1
         for ex in expenses:
             qty = safe_float(ex.get("qty", 1), 1.0)
             if qty <= 0:
@@ -586,28 +594,30 @@ def commit_pending_to_sheets(sh, data, hk_now):
                 date_str, ex.get("category", "其他"), ex.get("item", ""),
                 qty, unit_p, tot_p, ex.get("payment", "")
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"accounting {len(expenses)} 筆")
+        saved_notes.append(_fmt_row_tag("accounting", start_r, len(expenses)))
 
     meds = data.get("medical") or []
     if meds:
         ws = get_ws_ci(sh, "medical record") or sh.add_worksheet(title="medical record", rows=1000, cols=4)
+        start_r = len(ws.get_all_values()) + 1
         for m in meds:
             ws.append_row([
                 date_str, m.get("category", "Body Measurement"),
                 m.get("item", ""), str(m.get("value", "")).strip()
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"medical record {len(meds)} 筆")
+        saved_notes.append(_fmt_row_tag("medical record", start_r, len(meds)))
 
     skincares = data.get("skincare") or []
     if skincares:
         ws = get_ws_ci(sh, "skin care") or sh.add_worksheet(title="skin care", rows=1000, cols=5)
+        start_r = len(ws.get_all_values()) + 1
         for sc in skincares:
             period = str(sc.get("period", "")).strip() or default_period
             ws.append_row([
                 date_str, period, str(sc.get("products", "")).strip(),
                 str(sc.get("device_mode", "")).strip(), str(sc.get("condition", "")).strip()
             ], value_input_option="USER_ENTERED")
-        saved_notes.append(f"skin care {len(skincares)} 筆")
+        saved_notes.append(_fmt_row_tag("skin care", start_r, len(skincares)))
 
     inv_moves = data.get("inventory") or []
     if inv_moves:
@@ -618,7 +628,9 @@ def commit_pending_to_sheets(sh, data, hk_now):
         elif not ws.get_all_values():
             ws.append_row(["日期", "項目", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
 
+        start_r = len(ws.get_all_values()) + 1
         cur_bal, cur_units = get_inventory_info(sh)
+        added_cnt = 0
         for mv in inv_moves:
             item_name = str(mv.get("item", "")).strip()
             delta = safe_float(mv.get("delta", 0))
@@ -630,10 +642,18 @@ def commit_pending_to_sheets(sh, data, hk_now):
             new_rem = round(cur_bal.get(item_name, 0.0) + delta, 2)
             cur_bal[item_name] = new_rem
             ws.append_row([date_str, item_name, delta, u, new_rem], value_input_option="USER_ENTERED")
-        saved_notes.append(f"Inventory {len(inv_moves)} 筆")
+            added_cnt += 1
+        if added_cnt > 0:
+            saved_notes.append(_fmt_row_tag("Inventory", start_r, added_cnt))
 
     return "、".join(saved_notes) if saved_notes else "0 筆有效資料"
 # === [PART 5A/9] END ===
+
+
+
+
+
+
 
 
 
@@ -794,8 +814,127 @@ def append_genie_todos(sh, rows):
 
 
 
+
+# === [PART 5A4/9] START ===
+# 【功能備註】五大分頁 #列號 區間查詢（如 intake #100-#110）與已入表紀錄精準修改/刪除引擎
+SHEET_ALIASES = {
+    "intake": "intake", "飲食": "intake",
+    "accounting": "accounting", "記帳": "accounting", "開支": "accounting",
+    "medical": "medical record", "medical record": "medical record", "身體": "medical record",
+    "skin": "skin care", "skin care": "skin care", "護膚": "skin care",
+    "inventory": "Inventory", "庫存": "Inventory", "存貨": "Inventory",
+}
+
+def _resolve_sheet_name(raw_name):
+    return SHEET_ALIASES.get(str(raw_name or "").strip().lower(), "")
+
+def _gas_post_row(sheet_title, payload):
+    url = os.environ.get("GAS_WEBAPP_URL", "").strip()
+    if not url:
+        return False, "未設定 GAS_WEBAPP_URL"
+    try:
+        body = {"sheet": sheet_title}
+        body.update(payload)
+        r = requests.post(url, json=body, timeout=15)
+        d = r.json() if r.status_code == 200 else {}
+        if d.get("ok"):
+            return True, ""
+        return False, d.get("error") or f"HTTP {r.status_code}"
+    except Exception as ex:
+        return False, str(ex)
+
+def handle_row_range_query(sh, clean_txt):
+    low = clean_txt.strip().lower()
+    if low in ("查紀錄", "最近紀錄", "查編號"):
+        out = ["📑 最近已入表紀錄（可用 `改 分頁 #列號 內容` 修改）："]
+        for s_title in ("intake", "accounting", "medical record", "skin care", "Inventory"):
+            ws = get_ws_ci(sh, s_title)
+            if not ws:
+                continue
+            rows = ws.get_all_values()
+            start_i = max(2, len(rows) - 2)
+            for idx in range(start_i, len(rows) + 1):
+                r = rows[idx - 1]
+                if any(str(x).strip() for x in r):
+                    out.append(f"• [{s_title} #{idx}] " + " | ".join(str(x).strip() for x in r if str(x).strip()))
+        return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
+
+    m = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\$", low)
+    if not m:
+        return None
+    s_title = _resolve_sheet_name(m.group(1))
+    r1 = int(m.group(2))
+    r2 = int(m.group(3)) if m.group(3) else r1
+    if r1 > r2:
+        r1, r2 = r2, r1
+    r2 = min(r2, r1 + 49)
+    ws = get_ws_ci(sh, s_title)
+    if not ws:
+        return f"⚠️ 找不到分頁 `{s_title}`。"
+    rows = ws.get_all_values()
+    if r1 < 1 or r1 > len(rows):
+        return f"⚠️ `{s_title}` 目前共有 {len(rows)} 列，找不到 `#{r1}`。"
+    end_idx = min(r2, len(rows))
+    lines = [f"📑 **{s_title} #{r1}" + (f"-#{end_idx}**" if end_idx > r1 else "**") + "："]
+    for idx in range(r1, end_idx + 1):
+        row_vals = [str(x).strip() for x in rows[idx - 1]]
+        lines.append(f"• `#{idx}` | " + " | ".join(row_vals))
+    return "\n".join(lines)
+
+def handle_row_edit_or_delete(sh, clean_txt):
+    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s+(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)\$", clean_txt.strip(), flags=re.I)
+    if not m:
+        return None
+    op = m.group(1).lower()
+    s_title = _resolve_sheet_name(m.group(2))
+    row_idx = int(m.group(3))
+    edit_spec = (m.group(4) or "").strip()
+    ws = get_ws_ci(sh, s_title)
+    if not ws:
+        return f"⚠️ 找不到分頁 `{s_title}`。"
+    rows = ws.get_all_values()
+    if row_idx < 2 or row_idx > len(rows):
+        return f"⚠️ `{s_title}` 第 `#{row_idx}` 列不存在或為標題列（有效範圍 `#2`–`#{len(rows)}`）。"
+    old_row = list(rows[row_idx - 1])
+
+    if op in ("刪", "刪除", "del", "delete"):
+        ok, err = _gas_post_row(s_title, {"action": "delete", "row_index": row_idx})
+        if not ok:
+            return f"⚠️ 刪除失敗：{err}"
+        return f"🗑️ 已從 **{s_title}** 刪除 `#{row_idx}`（原內容：{' | '.join(old_row)}）！"
+
+    if not edit_spec:
+        return f"⚠️ 請在 `#{row_idx}` 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 總計 110`"
+
+    sys_p = (
+        f"你係 Google Sheets 單列精準修改器。分頁名稱：`{s_title}`，列號：`#{row_idx}`。\n"
+        f"原始列資料（JSON 陣列，必須保持完全相同的欄位長度 {len(old_row)} 欄）：{json.dumps(old_row, ensure_ascii=False)}\n"
+        f"用戶修改指令：{edit_spec}\n"
+        "規則：只修改用戶要求更改的欄位，其餘欄位原封不動保留；若是 accounting 修改單價或數量，同步重算總計；"
+        '嚴格輸出純 JSON：{"new_row": ["欄1", "欄2", ...]}。'
+    )
+    try:
+        raw_j = call_gemini_smart([sys_p], use_search=False, json_mode=True).strip()
+        if raw_j.startswith("```"):
+            raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
+        new_row = json.loads(raw_j).get("new_row")
+        if not isinstance(new_row, list) or len(new_row) != len(old_row):
+            return "⚠️ 解析修改欄位失敗，請寫更具體（例如「總計改為 110」或「項目改為 拿鐵」）。"
+        ok, err = _gas_post_row(s_title, {"action": "update", "row_index": row_idx, "row": new_row})
+        if not ok:
+            return f"⚠️ 更新試算表失敗：{err}"
+        return f"✅ 已更新 **{s_title} #{row_idx}**：\n• 原：{' | '.join(str(x) for x in old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
+    except Exception as ex:
+        return f"⚠️ 修改失敗：{str(ex)}"
+# === [PART 5A4/9] END ===
+
+
+
+
+
+
 # === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁解析引擎（B段：追問付款方式、餐飲vs食材分流、編號預覽修改）
+# 【功能備註】Record 路由分流與五大分頁解析引擎（B段：#列號區間查詢與修改刪除、追問付款方式、餐飲vs食材分流、編號預覽修改）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -823,6 +962,14 @@ def process_message(user_id, text, imgs, proj):
     if clean_txt in ("取消", "cancel", "Cancel", "唔要", "算"):
         PENDING_RECORDS.pop(user_id, None)
         return "🗑️ 已取消剛才的預覽紀錄。"
+
+    range_rep = handle_row_range_query(sh, clean_txt)
+    if range_rep is not None:
+        return range_rep
+
+    edit_row_rep = handle_row_edit_or_delete(sh, clean_txt)
+    if edit_row_rep is not None:
+        return edit_row_rep
 
     if low_cmd in ("diet", "進度分析") or ("蛋白質" in clean_txt and ("缺口" in clean_txt or "進度" in clean_txt or "analysis" in low_cmd)):
         return handle_daily_analysis(sh)
@@ -877,7 +1024,6 @@ def process_message(user_id, text, imgs, proj):
         f"{prev_ctx}"
     )
 # === [PART 5B/9] END ===
-
 
 
 
