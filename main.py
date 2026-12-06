@@ -5,15 +5,15 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
-#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5A3/5A4/5B/5C/5D/9、PART 6A/6B/6C/9、PART 7A/7B/7C/7D/9），
+#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5A3/5A4/5B/5C/5D/9、PART 6A/6B/6C/9、PART 7A/7B/7C/7D/9、PART 8A/8B/9），
 #    每段加上清晰起止標記（# === [PART X/9] START/END ===）與一行中文功能備註。如需繼續往下拆則順排
 #    英文字母（A, B, C, D...），中間插入才用數字（如 5A2、5A3、5A4）。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
-# 4. 全檔模組架構（無 PART 8）：
-#    - PART 1/9                    ：基礎設定、GAS_WEBAPP_URL 試算表轉接引擎（doGet/doPost）與 targets 目標讀取。
+# 4. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
+#    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 TTL 快取）。
 #    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
-#    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作。
+#    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作（非同步背景線程寫入）。
 #    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                                    新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat/Project 聯網問答
 #                                    （去八股開場白、禁用 ### 與 *** 繁雜符號）。
@@ -26,8 +26,9 @@
 #                                    等寬Fit-to-Screen、內嵌無彈窗To-Do視圖、全屏Fit-to-Screen +Project頁面）。
 #    - PART 7A/7B/7C/7D/9          ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
 #                                    Record 本地最後 10 條對話記憶、頂列精簡四掣無彈窗切換、To-Do 編輯與雙向勾選）。
-#    - PART 9/9                    ：Flask API 路由（純白 manifest、/api/dash、/api/chat、/api/todos、/api/todo_add、
-#                                    /api/todo_edit、/api/todo_toggle、專案管理路由與伺服器啟動入口）。
+#    - PART 8A & 8B/9              ：PNG 圖示生成（/icon.png 五角星與 /blank.png 純白啟動底圖）、可 Install App 的
+#                                    純白 PWA Manifest、PIN 驗證、首頁與 To-Do 讀寫/修改/勾選 API 路由。
+#    - PART 9/9                    ：雲端專案管理路由（新建/改名/刪除）、/api/chat 對話主路由與伺服器啟動入口。
 #
 # 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
@@ -36,6 +37,8 @@
 #    Flash-Lite / Flash 對話模型，配置超時與自動降級重試，絕不寫死模型版本號。
 # 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
 #    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
+# 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
+#    及非同步背景線程寫入 chat_logs。
 #
 # 三、四大功能模組與 Google Sheets 數據分流規則
 # ------------------------------------------------------------------------------
@@ -80,8 +83,9 @@
 #
 # 四、前端 UI/UX 保留項目
 # ------------------------------------------------------------------------------
-# 1. 雙平台雙主題自適應：啟動與 manifest 採用純白背景（#ffffff，移除置中 Logo 閃屏）；透過 hover/pointer 與
-#    maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機/觸控裝置保持深色黑底白字。
+# 1. 雙平台雙主題自適應與可 Install PWA：manifest.json 指向純白 /blank.png（192x192 / 512x512），確保新裝置
+#    支援「安裝應用程式（Install App）」同時保持純白無置中 Logo 啟動；透過 hover/pointer 與 maxTouchPoints
+#    精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機/觸控裝置保持深色黑底白字。
 # 2. 頂部雙列滿版等寬導航：上下兩行標籤列皆設定 flex: 1 均分拉滿整個螢幕寬度；第一行顯示精簡四掣
 #    （📝 Record、💬 Chat、🖼️ To Txt、📌 To-Do）；第二行配置 ➕ Project 全屏 Fit-to-Screen 管理頁面（100dvh 滿屏）
 #    ＋ 自訂 Project（配 Close 與 Clear 雙掣）。
@@ -91,21 +95,10 @@
 # 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
 # ------------------------------------------------------------------------------
 # 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
-#    依賴套件（requirements.txt）：flask, requests, google-genai, pytz, gunicorn, gspread, python-dotenv。
+#    依賴套件（requirements.txt）：flask, google-genai, requests, pytz, python-dotenv。
 # 2. 必填環境變數：GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_PROTEIN / IRON / WATER / KCAL。
 # 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
 # 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
-#
-# 六、效能加速架構（3 項核心優化）
-# ------------------------------------------------------------------------------
-# 1. 並行讀取 Google Sheets：GasSpreadsheet.preload() 使用 ThreadPoolExecutor(max_workers=6)
-#    同時並行請求多分頁（如五大分頁、近 30 日紀錄、Daily Analysis、入表預載與 Chat 上下文）。
-# 2. 短期記憶體快取（20 秒 TTL Cache ＋ 寫入自動失效）：_gas_get() 採線程安全 20 秒快取，
-#    連續點擊 Diet / Body / Expense / Skin / Inventory / To-Do 等查詢達毫秒級瞬出；
-#    凡 _gas_post / _gas_post_row / append_row / update_cell / delete_rows 執行寫入、更新或刪除
-#    立即失效對應分頁快取，確保資料永遠最新。
-# 3. 非同步背景寫入對話紀錄：save_chat_turn() 透過 threading.Thread(..., daemon=True) 於背景
-#    非同步寫入 chat_logs，讓 AI 生成回覆後立即回傳前端畫面。
 # ==============================================================================
 
 
@@ -1913,29 +1906,26 @@ HTML_APP = HTML_HEAD + HTML_JS_1
 
 
 
+# === [PART 8A/9] START ===
+# 【功能備註】PNG圖示生成（五角星與純白啟動底圖）、PIN驗證與To-Do解析（A段）
+def build_blank_png():
+    import zlib, struct
+    w, h = 192, 192
+    raw = bytearray()
+    for _ in range(h):
+        raw.append(0)
+        raw.extend(b"\xff\xff\xff\xff" * w)
+    def chunk(tag, data):
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+    ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return b"\x89PNG\(\r\\)n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
-
-# === [PART 9/9] START ===
-# 【功能備註】Flask 伺服器 API 路由與啟動入口（含純白啟動、無日期To-Do支援、/api/todo_edit修改與防503保底）
 def build_genie_png():
     import zlib, struct, math
-    w, h = 192, 192
-    cx, cy = 96.0, 96.0
-    pts = []
-    for i in range(10):
-        ang = math.radians(-90 + i * 36)
-        r = 54.0 if i % 2 == 0 else 25.0
-        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-
-    segs = []
-    for i in range(10):
-        p1, p2 = pts[i], pts[(i + 1) % 10]
-        segs.append((p1[0], p1[1], p2[0], p2[1]))
-
-    rays = []
-    for k in range(5):
-        ang = math.radians(-54 + k * 72)
-        rays.append((cx + 46.0 * math.cos(ang), cy + 46.0 * math.sin(ang), cx + 72.0 * math.cos(ang), cy + 72.0 * math.sin(ang)))
+    w, h, cx, cy = 192, 192, 96.0, 96.0
+    pts = [(cx + (54.0 if i % 2 == 0 else 25.0) * math.cos(math.radians(-90 + i * 36)), cy + (54.0 if i % 2 == 0 else 25.0) * math.sin(math.radians(-90 + i * 36))) for i in range(10)]
+    segs = [(pts[i][0], pts[i][1], pts[(i + 1) % 10][0], pts[(i + 1) % 10][1]) for i in range(10)]
+    rays = [(cx + 46.0 * math.cos(math.radians(-54 + k * 72)), cy + 46.0 * math.sin(math.radians(-54 + k * 72)), cx + 72.0 * math.cos(math.radians(-54 + k * 72)), cy + 72.0 * math.sin(math.radians(-54 + k * 72))) for k in range(5)]
 
     def seg_dist(px, py, x1, y1, x2, y2):
         dx, dy = x2 - x1, y2 - y1
@@ -1951,16 +1941,10 @@ def build_genie_png():
             for sy in (0.25, 0.75):
                 for sx in (0.25, 0.75):
                     px, py = x + sx, y + sy
-                    min_star = min(seg_dist(px, py, x1, y1, x2, y2) for x1, y1, x2, y2 in segs)
-                    min_ray = min(seg_dist(px, py, r1, r2, r3, r4) for r1, r2, r3, r4 in rays)
-                    if min_star <= 5.2 or min_ray <= 4.6:
-                        r_acc += 217
-                        g_acc += 119
-                        b_acc += 6
+                    if min(seg_dist(px, py, *s) for s in segs) <= 5.2 or min(seg_dist(px, py, *ry) for ry in rays) <= 4.6:
+                        r_acc += 217; g_acc += 119; b_acc += 6
                     else:
-                        r_acc += 255
-                        g_acc += 251
-                        b_acc += 235
+                        r_acc += 255; g_acc += 251; b_acc += 235
             raw.extend((r_acc // 4, g_acc // 4, b_acc // 4, 255))
 
     def chunk(tag, data):
@@ -1975,17 +1959,13 @@ def check_pin(req_pin):
 def _parse_todo_items(txt, hk_now):
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
     wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-    cal_map = []
-    for i in range(8):
-        d = hk_now + timedelta(days=i)
-        tag = "今日" if i == 0 else ("明日" if i == 1 else ("後日" if i == 2 else ""))
-        cal_map.append(f"{tag} {d.strftime('%Y-%m-%d')} = {d.day:02d}號 {wk_zh[d.weekday()]}".strip())
+    cal_map = [f"{'今日' if i==0 else ('明日' if i==1 else ('後日' if i==2 else ''))} {(hk_now+timedelta(days=i)).strftime('%Y-%m-%d')} = {(hk_now+timedelta(days=i)).day:02d}號 {wk_zh[(hk_now+timedelta(days=i)).weekday()]}".strip() for i in range(8)]
     sys_p = (
         '你係隨手待辦記錄員。嚴格遵守：\n'
         '1. 只忠實記錄用戶明確寫出的事項，嚴禁自行腦補、延伸或拆分成未提及的步驟。\n'
-        '2. 是否有日期時間判斷（極重要！）：\n'
-        '   - 若用戶**有提及**日期、星期或時間（如「今日、聽日、今晚、星期三、5號、下晝」），必須對照「未來7日精準日曆」換算，task 統一為兩位數日期「XX號 星期幾 事項」，due 填「YYYY-MM-DD HH:MM」。\n'
-        '   - 若用戶**完全沒有提及**任何日期、星期或時間（例如只打「買洗頭水」、「整冷氣」、「寄信」），代表無限期事項：**due 必須留空字串 ""，task 必須原汁原味保留用戶文字（絕不強加日期或星期！）**。\n'
+        '2. 是否有日期時間判斷：\n'
+        '   - 若用戶有提及日期、星期或時間，對照未來7日精準日曆換算，task 統一為兩位數日期「XX號 星期幾 事項」，due 填「YYYY-MM-DD HH:MM」。\n'
+        '   - 若用戶完全沒有提及任何日期、星期或時間，due 留空字串 ""，task 原汁原味保留用戶文字（絕不強加日期或星期）。\n'
         '輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM 或空字串","task":"事項內容"}]}。'
     )
     items = []
@@ -1994,8 +1974,7 @@ def _parse_todo_items(txt, hk_now):
         raw_j = call_gemini_smart([user_p], use_search=False, json_mode=True).strip()
         if raw_j.startswith("```"):
             raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
-        parsed = json.loads(raw_j)
-        items = parsed.get("todos") or []
+        items = json.loads(raw_j).get("todos") or []
     except Exception:
         items = []
 
@@ -2008,11 +1987,24 @@ def _parse_todo_items(txt, hk_now):
         else:
             items = [{"due": "", "task": txt}]
     return items
+# === [PART 8A/9] END ===
 
+
+
+
+
+
+# === [PART 8B/9] START ===
+# 【功能備註】PWA純白啟動Manifest（支援Install App）、首頁與To-Do讀寫/修改/勾選路由（B段）
 @app.route("/icon.png")
 def genie_icon():
     from flask import Response
     return Response(build_genie_png(), mimetype="image/png")
+
+@app.route("/blank.png")
+def genie_blank():
+    from flask import Response
+    return Response(build_blank_png(), mimetype="image/png")
 
 @app.route("/manifest.json")
 def genie_manifest():
@@ -2022,7 +2014,11 @@ def genie_manifest():
         "start_url": "/app",
         "display": "standalone",
         "background_color": "#ffffff",
-        "theme_color": "#ffffff"
+        "theme_color": "#ffffff",
+        "icons": [
+            {"src": "/blank.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/blank.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+        ]
     })
 
 @app.route("/")
@@ -2035,8 +2031,7 @@ def api_dash():
     if not check_pin(request.args.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
     try:
-        projects = load_cloud_projects()
-        return jsonify({"projects": projects})
+        return jsonify({"projects": load_cloud_projects()})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -2045,8 +2040,7 @@ def api_todos():
     if not check_pin(request.args.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
     try:
-        sh = get_sheet()
-        return jsonify({"todos": get_genie_todos(sh)})
+        return jsonify({"todos": get_genie_todos(get_sheet())})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -2077,19 +2071,15 @@ def api_todo_edit():
     new_txt = str(data.get("new_text", "")).strip()
     if not new_txt:
         return jsonify({"error": "內容不可為空"}), 400
-    old_due = str(data.get("old_due", "")).strip()
-    old_task = str(data.get("old_task", "")).strip()
+    old_due, old_task = str(data.get("old_due", "")).strip(), str(data.get("old_task", "")).strip()
     status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
     created = str(data.get("created", "")).strip()
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
     try:
         sh = get_sheet()
-        rows = []
-        if old_task:
-            rows.append([old_due, old_task, "deleted", created])
-        items = _parse_todo_items(new_txt, hk_now)
-        for it in items:
+        rows = [[old_due, old_task, "deleted", created]] if old_task else []
+        for it in _parse_todo_items(new_txt, hk_now):
             if it.get("task"):
                 rows.append([it.get("due", ""), it.get("task"), status, created or ts_full])
         append_genie_todos(sh, rows)
@@ -2103,14 +2093,18 @@ def api_todo_toggle():
     if not check_pin(data.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
     new_status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
-    due_s = str(data.get("due", "")).strip()
-    task_s = str(data.get("task", "")).strip()
-    created_s = str(data.get("created", "")).strip()
+    due_s, task_s, created_s = str(data.get("due", "")).strip(), str(data.get("task", "")).strip(), str(data.get("created", "")).strip()
     if task_s:
-        sh = get_sheet()
-        append_genie_todos(sh, [[due_s, task_s, new_status, created_s]])
+        append_genie_todos(get_sheet(), [[due_s, task_s, new_status, created_s]])
     return jsonify({"ok": True})
+# === [PART 8B/9] END ===
 
+
+
+
+
+# === [PART 9/9] START ===
+# 【功能備註】雲端專案管理路由（新建/改名/刪除）、對話主路由與伺服器啟動入口
 @app.route("/api/new_proj", methods=["POST"])
 def api_new_proj():
     data = request.get_json(silent=True) or {}
@@ -2153,7 +2147,7 @@ def api_chat():
     if not check_pin(data.get("pin")):
         return jsonify({"error": "Unauthorized"}), 401
     try:
-        rep = process_message("default_user", data.get("text", ""), data.get("imgs",), data.get("proj"))
+        rep = process_message("default_user", data.get("text", ""), data.get("imgs", []), data.get("proj"))
         return jsonify({"reply": rep})
     except Exception as e:
         return jsonify({"reply": f"⚠️ 系統錯誤：{str(e)}"})
@@ -2162,7 +2156,3 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 # === [PART 9/9] END ===
-
-
-
-
