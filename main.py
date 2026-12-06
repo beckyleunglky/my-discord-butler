@@ -91,29 +91,58 @@
 # 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
 # ------------------------------------------------------------------------------
 # 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
-#    依賴套件（requirements.txt）：flask, google-genai, requests, pytz。
+#    依賴套件（requirements.txt）：flask, requests, google-genai, pytz, gunicorn, gspread, python-dotenv。
 # 2. 必填環境變數：GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_PROTEIN / IRON / WATER / KCAL。
 # 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
 # 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
+#
+# 六、效能加速架構（3 項核心優化）
+# ------------------------------------------------------------------------------
+# 1. 並行讀取 Google Sheets：GasSpreadsheet.preload() 使用 ThreadPoolExecutor(max_workers=6)
+#    同時並行請求多分頁（如五大分頁、近 30 日紀錄、Daily Analysis、入表預載與 Chat 上下文）。
+# 2. 短期記憶體快取（20 秒 TTL Cache ＋ 寫入自動失效）：_gas_get() 採線程安全 20 秒快取，
+#    連續點擊 Diet / Body / Expense / Skin / Inventory / To-Do 等查詢達毫秒級瞬出；
+#    凡 _gas_post / _gas_post_row / append_row / update_cell / delete_rows 執行寫入、更新或刪除
+#    立即失效對應分頁快取，確保資料永遠最新。
+# 3. 非同步背景寫入對話紀錄：save_chat_turn() 透過 threading.Thread(..., daemon=True) 於背景
+#    非同步寫入 chat_logs，讓 AI 生成回覆後立即回傳前端畫面。
 # ==============================================================================
 
 
 
 
 # === [PART 1/9] START ===
-# 【功能備註】基礎設定與 GAS_WEBAPP_URL 試算表轉接引擎（100%對齊Apps Script的doGet與doPost接口格式）
+# 【功能備註】基礎設定、20秒TTL快取、寫入失效與 GAS_WEBAPP_URL 並行試算表轉接引擎
 import os
 import re
 import json
+import time
 import base64
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import pytz
 import requests
 from google import genai
 from google.genai import types
 from flask import Flask, request, jsonify
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 app = Flask(__name__)
+
+CACHE_TTL = 20.0
+_CACHE_LOCK = threading.Lock()
+_SHEET_CACHE = {}
+_CHAT_LOG_LOCK = threading.Lock()
+
+def invalidate_sheet_cache(sheet_name=None):
+    with _CACHE_LOCK:
+        if sheet_name is None:
+            _SHEET_CACHE.clear()
+        else:
+            _SHEET_CACHE.pop(str(sheet_name).strip().lower(), None)
 
 def safe_float(val, default=0.0):
     if val is None:
@@ -132,17 +161,32 @@ def _gas_url():
         raise RuntimeError("Missing GAS_WEBAPP_URL")
     return url
 
-def _gas_get(sheet_name):
+def _gas_get(sheet_name, use_cache=True):
+    key = str(sheet_name).strip().lower()
+    if use_cache:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            cached = _SHEET_CACHE.get(key)
+            if cached and (now - cached[0]) < CACHE_TTL:
+                return [list(r) for r in cached[1]]
     r = requests.get(_gas_url(), params={"sheet": sheet_name}, timeout=25)
     r.raise_for_status()
     d = r.json()
     if "error" in d:
         return None
-    return d.get("values") or []
+    vals = d.get("values") or []
+    with _CACHE_LOCK:
+        _SHEET_CACHE[key] = (time.monotonic(), [list(r) for r in vals])
+    return [list(r) for r in vals]
 
 def _gas_post(payload):
+    sheet_name = payload.get("sheet")
+    if sheet_name:
+        invalidate_sheet_cache(sheet_name)
     r = requests.post(_gas_url(), json=payload, timeout=25)
     r.raise_for_status()
+    if sheet_name:
+        invalidate_sheet_cache(sheet_name)
     return r.json()
 
 class GasWorksheet:
@@ -189,6 +233,17 @@ class GasSpreadsheet:
                 return None
             self._sheets[key] = GasWorksheet(name, vals)
         return self._sheets[key]
+
+    def preload(self, names):
+        missing = [n for n in names if n and n.strip().lower() not in self._sheets]
+        if not missing:
+            return
+        def _fetch_one(n):
+            return n, _gas_get(n)
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for n, vals in ex.map(_fetch_one, missing):
+                if vals is not None:
+                    self._sheets[n.strip().lower()] = GasWorksheet(n, vals)
 
     def add_worksheet(self, title, rows=1000, cols=8):
         ws = GasWorksheet(title, [])
@@ -314,21 +369,30 @@ def get_chat_ws(sh):
         ws.append_row(["ProjectID", "Project名", "人設指令", "角色", "內容", "時間"], value_input_option="USER_ENTERED")
     return ws
 
+def _write_chat_turn_sync(pid, pname, persona, role, text, ts_str):
+    with _CHAT_LOG_LOCK:
+        sh = get_sheet()
+        ws = get_chat_ws(sh)
+        ws.append_row([pid, pname, persona, role, text, ts_str], value_input_option="USER_ENTERED")
+
 def save_chat_turn(pid, pname, persona, role, text, ts_str):
     if not pid or pid in ("record", "ocr") or pname == "Image to Txt":
         return True
-    sh = get_sheet()
-    ws = get_chat_ws(sh)
-    ws.append_row([pid, pname, persona, role, text, ts_str], value_input_option="USER_ENTERED")
+    invalidate_sheet_cache("chat_logs")
+    threading.Thread(
+        target=_write_chat_turn_sync,
+        args=(pid, pname, persona, role, text, ts_str),
+        daemon=True,
+    ).start()
     return True
 
-def load_cloud_projects():
+def load_cloud_projects(sh=None):
     projs = {
         "record": {"id": "record", "name": "📝 Record", "mode": "record", "persona": "", "msgs": []},
         "advisor": {"id": "advisor", "name": "💬 Consultant", "mode": "consultant", "persona": "", "msgs": []},
         "ocr": {"id": "ocr", "name": "🖼️ Image to Txt", "mode": "ocr", "persona": "", "msgs": []}
     }
-    sh = get_sheet()
+    sh = sh or get_sheet()
     ws = get_chat_ws(sh)
     rows = ws.get_all_values()
     for r in rows[1:]:
@@ -373,6 +437,7 @@ def delete_cloud_project(pid):
         ws.delete_rows(idx)
 
 def build_sheets_context(sh):
+    sh.preload(["intake", "accounting"])
     lines = []
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     today_str = hk_now.strftime("%Y-%m-%d")
@@ -434,6 +499,7 @@ def _b64_to_part(img_b64):
     return types.Part.from_bytes(data=base64.b64decode(raw_b64), mime_type="image/jpeg")
 
 def handle_daily_analysis(sh):
+    sh.preload(["intake", "targets", "medical record"])
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     today_str = hk_now.strftime("%Y-%m-%d")
     ws = get_ws_ci(sh, "intake")
@@ -486,11 +552,11 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
     pid = proj.get("id", "advisor")
     pname = proj.get("name", "💬 Chat")
     persona = proj.get("persona", "")
-    save_chat_turn(pid, pname, persona, "u", text or "📷 [圖片]", ts_str)
-
-    all_projs = load_cloud_projects()
+    sh.preload(["chat_logs", "intake", "accounting"] if pid == "advisor" else ["chat_logs"])
+    all_projs = load_cloud_projects(sh)
     hist = all_projs.get(pid, {}).get("msgs", [])[-12:]
     hist_txt = "\n".join([f"{'User' if m['role']=='u' else 'Assistant'}: {m['text']}" for m in hist])
+    save_chat_turn(pid, pname, persona, "u", text or "📷 [圖片]", ts_str)
 
     ctx = build_sheets_context(sh) if pid == "advisor" else ""
     role_desc = f"角色設定：{persona}。" if persona else "精通香港本地生活、營養飲食、個人理財與各類消費分析。"
@@ -562,6 +628,11 @@ def _fmt_row_tag(sheet_name, start_r, count):
     return f"{sheet_name} #{start_r}" if count == 1 else f"{sheet_name} #{start_r}-#{end_r}"
 
 def commit_pending_to_sheets(sh, data, hk_now):
+    preload_map = [
+        ("intake", "intake"), ("accounting", "accounting"),
+        ("medical", "medical record"), ("skincare", "skin care"), ("inventory", "Inventory")
+    ]
+    sh.preload([sname for key, sname in preload_map if data.get(key)])
     date_str = hk_now.strftime("%Y-%m-%d")
     time_str = hk_now.strftime("%H:%M")
     default_period = "晚" if hk_now.hour >= 17 else "早"
@@ -752,6 +823,7 @@ def get_recent_30d_records(sh, hk_now):
         ("skin care", "護膚紀錄(日期|時段|產品|儀器|膚況)"),
         ("Inventory", "存貨異動(日期|項目|數量|剩餘)")
     ]
+    sh.preload([s[0] for s in sheets_cfg])
     for sname, label in sheets_cfg:
         ws = get_ws_ci(sh, sname)
         if not ws:
@@ -841,9 +913,11 @@ def _gas_post_row(sheet_title, payload):
     if not url:
         return False, "未設定 GAS_WEBAPP_URL"
     try:
+        invalidate_sheet_cache(sheet_title)
         body = {"sheet": sheet_title}
         body.update(payload)
         r = requests.post(url, json=body, timeout=15)
+        invalidate_sheet_cache(sheet_title)
         d = r.json() if r.status_code == 200 else {}
         if d.get("ok"):
             return True, ""
@@ -855,7 +929,9 @@ def handle_row_range_query(sh, clean_txt):
     low = clean_txt.strip().lower()
     if low in ("查紀錄", "最近紀錄", "查編號"):
         out = ["📑 最近已入表紀錄（可用 `改 分頁 #列號 內容` 修改）："]
-        for s_title in ("intake", "accounting", "medical record", "skin care", "Inventory"):
+        target_sheets = ("intake", "accounting", "medical record", "skin care", "Inventory")
+        sh.preload(target_sheets)
+        for s_title in target_sheets:
             ws = get_ws_ci(sh, s_title)
             if not ws:
                 continue
