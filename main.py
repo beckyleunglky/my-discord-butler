@@ -966,7 +966,7 @@ def handle_row_range_query(sh, clean_txt):
                     out.append(f"• [{s_title} #{idx}] " + " | ".join(str(x).strip() for x in r if str(x).strip()))
         return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
 
-    m = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\$", low)
+    m = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\s*\(\Z\)", low)
     if not m:
         return None
     s_title = _resolve_sheet_name(m.group(1))
@@ -989,7 +989,7 @@ def handle_row_range_query(sh, clean_txt):
     return "\n".join(lines)
 
 def handle_row_edit_or_delete(sh, clean_txt):
-    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s*(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)\$", clean_txt.strip(), flags=re.I)
+    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s*(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)", clean_txt.strip(), flags=re.I | re.S)
     if not m:
         return None
     op = m.group(1).lower()
@@ -1034,6 +1034,7 @@ def handle_row_edit_or_delete(sh, clean_txt):
     except Exception as ex:
         return f"⚠️ 修改失敗：{str(ex)}"
 # === [PART 5A4/9] END ===
+
 
 
 
