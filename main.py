@@ -1,80 +1,120 @@
-# === [PART 5C/9] START ===
-# 【功能備註】Record 多模態解析執行（C段：指定日期Python零誤差營養精準計算＋動態應該攝取量目標）
-    parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"] + [_b64_to_part(img_b64) for img_b64 in (imgs or [])]
+# ==============================================================================
+# 【Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（貼於 main.py 頂部）】
+# ==============================================================================
+#
+# 一、程式碼分段與防截斷規範
+# ------------------------------------------------------------------------------
+# 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
+#    （如 PART 4A/4B/4C/9、PART 5A/5A1/5A2/5A3/5A4/5B1/5B2/5C/5D/9、PART 6A/6B/6C/9、
+#    PART 7A/7B/7C/7D/9、PART 8A/8B/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
+#    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字（如 5A1、5B1）。
+# 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
+# 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
+# 4. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
+#    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 20秒 TTL 快取）。
+#    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎
+#                                    （含 503/429 雙輪退避重試與全備用模型自動輪詢）。
+#    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作（非同步背景線程寫入）。
+#    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標
+#                                    _calc_smart_targets）、新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與
+#                                    Chat/Project 聯網問答（去八股開場白、禁用 ### 與 *** 繁雜符號）。
+#    - PART 5A/5A1/5A2/5A3/5A4/9   ：Record 庫存 6 欄（含牌子）分牌子餘數計算與雙層統計（[總計：XX]）、補記指定日期
+#                                    寫入五大分頁並自動回報#列號、零AI消耗快速查詢（Diet/Body/Expense/Skin/Stock）、
+#                                    to-do 4欄讀寫、#列號區間查詢（如 intake #100-#110）與已入表修改/刪除。
+#    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、補記過去日期解析（YYYY-MM-DD）、Inventory 分離
+#                                    品項與牌子提取、指定日期 Python 零誤差營養統計＋動態應該攝取量目標對照、
+#                                    漏填付款方式追問、1.2.3.編號預覽（含補記日期與牌子標籤）與修改。
+#    - PART 6A/6B/6C/9             ：全平台自適應雙主題網頁（HTML_CSS_BASE + HTML_CSS_MODAL_PC + HTML_BODY：
+#                                    全白無Logo啟動、10px俐落小圓角防吃字、手機100%高度貼齊防裁切、電腦白底黑字/
+#                                    手機黑底白字精準切換、頂部上下兩列標籤皆滿版等寬、內嵌無彈窗To-Do視圖、
+#                                    全屏Fit-to-Screen +Project頁面、可折疊Stat查詢抽屜）。
+#    - PART 7A/7B/7C/7D/9          ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
+#                                    Record 本地最後 10 條對話記憶、頂列精簡四掣無彈窗切換、可折疊 📊 Stat 抽屜、
+#                                    精簡按鈕字眼 📊 Stat / 📋 Copy / ✅ OK / 🗑️ Del、To-Do 編輯與雙向勾選）。
+#    - PART 8A & 8B/9              ：PNG 圖示生成（/icon.png 五角星與 /blank.png 純白啟動底圖）、可 Install App 的
+#                                    純白 PWA Manifest、PIN 驗證、首頁與 To-Do 讀寫/修改/勾選 API 路由。
+#    - PART 9/9                    ：雲端專案管理路由（新建/改名/刪除）、/api/chat 對話主路由與伺服器啟動入口。
+#
+# 二、AI 模型與多模態效能紀律
+# ------------------------------------------------------------------------------
+# 1. 零硬編碼模型版本：必須保留 client.models.list() 動態過濾預覽、實驗、生圖及語音模型
+#    （image/imagen/veo/tts/audio/live/customtools/preview/exp），優先選用最多 4 個正式版
+#    Flash-Lite / Flash 對話模型，配置 503/429 雙輪退避重試與自動降級輪詢，絕不寫死模型版本號。
+# 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
+#    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
+# 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
+#    及非同步背景線程寫入 chat_logs。
+#
+# 三、四大功能模組與 Google Sheets 數據分流規則
+# ------------------------------------------------------------------------------
+# 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
+#    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示編號預覽確認卡片（✅ OK / 🗑️ Del）。
+#    - 補記過去日期支援（PART 5A1 / 5B2 / 5D）：若輸入有寫明過去或指定日期（如「12月4日 冒險樂園 $20 現金」、
+#      「尋日食咗2隻蛋」），自動換算為 YYYY-MM-DD，預覽卡片顯示日期標籤（如 [12-04]），正式入表寫入該指定日期；
+#      若無提及日期則預設今日香港日期。
+#    - 餐飲進食 vs 買食材嚴格區分：
+#      • 出街食飯／即時飲品消費（如「午餐拉麵 $88 八達通」）：同時寫入 intake（營養）及 accounting（開支）。
+#      • 純買食材／超市貨品（如「買乳酪 2盒 $171」或帶 [accounting]）：只進 accounting，絕不塞入 intake。
+#      • 純進食無提價錢（如「食咗2隻蛋」、「飲水 500ml」）：只進 intake。
+#    - 漏填付款方式自動追問：若 accounting 漏填 payment，系統先暫存預覽並追問付款方式（八達通/Red/TB/Earn more/現金），
+#      用戶直接回覆付款方式即自動補齊並出預覽。
+#    - 編號預覽與指定修改（PENDING_RECORDS）：預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」（自動重算總計）、
+#      「改 1 日期 12月4日」、「刪 1」或帶「不 / 唔 / no / 改 / 刪」自然語言修改上一張預覽。
+#    - 已入表紀錄 #列號 區間查詢與修改/刪除（PART 5A4/9）：
+#      • 正式入表時自動回報寫入的試算表列號（如 `intake #112、accounting #48`）。
+#      • 零 AI 消耗直接調閱：`intake #100-#110`、`accounting #48`、`查紀錄`。
+#      • 精準修改/刪除已入表資料：`改 accounting #48 總計 110`、`改 accounting #59 日期 12月4日`、`刪 intake #105`。
+#    - 零 AI 消耗五大快捷查詢（收納於底部「📊 Stat」可折疊抽屜，點開選完自動收合不佔空間）：
+#      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
+#      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
+#      • 💸 Expense  ：accounting 當月總開支，分別按「每個分類」及「每個付款方式」加總。
+#      • ✨ Skin     ：skin care 最近 7 日護膚品/美容儀使用紀錄 ＋ 最後 2 次膚況摘要紀錄。
+#      • 📦 Stock    ：分牌子列出各物品最新存貨餘數（多牌子品項自動加總顯示 [總計：XX]，自動帶出單位）。
+#    - 指定日期零誤差營養統計與近 30 日 record 自然語言查詢（PART 5C/9）：
+#      • 凡問任何指定日期的營養或飲食（如「12月7日的蛋白質」、「昨日飲食」、「12/05 攝取」），
+#        直接由 Python 程式逐列精準加總（零 AI 誤差），並自動呼叫 _calc_smart_targets() 對照
+#        「已攝取 / 動態應該攝取量目標（尚差／✅ 已達標）」及完整明細。
+#      • 其他複雜近 30 日跨日問題自動讀取五大分頁最近 30 日明細問答（禁用 ** 星號）。
+#    - 出入庫與牌子/單位規則：Inventory（嚴格 6 欄：[日期, 項目, 牌子, 出入庫數量, 單位, 剩餘]）僅在明確提及
+#      「入庫」（正數）或「出庫」（負數）時才觸發；自動分離品項與牌子按 (項目, 牌子) 獨立累計結餘，
+#      支援包裝乘法自動換算（如「30粒x10」→ +300粒）並沿用同牌子或同品項歷史單位。
+#    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
+# 2. 📌 To-Do 內嵌式隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
+#    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
+#    - 無彈窗內嵌分頁視圖（#todoView）：點擊頂列「📌 To-Do」直接在主畫面切換顯示，不彈窗遮擋；
+#      標題動態顯示「📌 To-Do YYYY-M-D」，內建「To do...」輸入框與「➕ 新增」掣。
+#    - 無日期無限期支援：若輸入沒有提及任何日期、星期或時間（如「Undi」、「買洗頭水」），due 留空且不強加日期，
+#      直接原汁原味顯示文字；若有提及日期／星期，則嚴格對照未來 7 日精準日曆格式化為「XX號 星期幾 事項」
+#      （前端以固定 96px 等寬欄位垂直對齊，今日未完成事項套用暖焦糖高亮）。
+#    - 修改與永久狀態保存：每條右側配置「✏️」修改按鈕（/api/todo_edit 標記舊項 deleted 並寫入新項）；
+#      每次 Tick / Untick 透過 append 追加最新狀態列，免改 GAS 即可跨重整永久保存；上限最多 30 條。
+# 3. 🖼️ To Txt（ocr）模式：
+#    - 純過渡極速辨識通道（支援無彈窗靜音 📋 Copy 與清空畫面），對話與圖片絕不寫入 chat_logs，專案列表自動隱藏。
+# 4. 💬 Chat 與自訂 Project：
+#    - 啟用 Google 聯網搜尋（Chat 額外唯讀參考 intake 與 accounting 數據），對話紀錄按 6 欄格式存入 chat_logs。
+#    - 回覆規則：禁止「作為你的專屬 AI 顧問」等八股開場白，禁止輸出 ### 標題符號及大量 *** 星號。
+#
+# 四、前端 UI/UX 保留項目
+# ------------------------------------------------------------------------------
+# 1. 雙平台雙主題自適應、10px 俐落小圓角與可 Install PWA：manifest.json 指向純白 /blank.png（192x192 / 512x512），
+#    確保新裝置支援「安裝應用程式（Install App）」同時保持純白無置中 Logo 啟動；透過 hover/pointer 與
+#    maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機/觸控裝置保持深色黑底白字；
+#    全站按鈕與輸入框統一採用 10px 俐落小圓角防吃字，並以 -webkit-fill-available / 100dvh 貼齊手機高度。
+# 2. 頂部雙列滿版等寬導航：上下兩行標籤列皆設定 flex: 1 均分拉滿整個螢幕寬度；第一行顯示精簡四掣
+#    （📝 Record、💬 Chat、🖼️ To Txt、📌 To-Do）；第二行配置 ➕ Project 全屏 Fit-to-Screen 管理頁面（100dvh 滿屏）
+#    ＋ 自訂 Project（配 Close 與 Clear 雙掣）。
+# 3. 底部雙層順手排版（不佔垂直空間）：可折疊 Stat 抽屜（預設隱藏）＋ 操作與媒體列（📸/🖼️/📊 Stat/📋 Copy/✅ OK/🗑️ Del）＋ 輸入列。
+# 4. 氣泡互動與時間戳：訊息氣泡右下角顯示本地 HH:MM 時間戳，輕點任何氣泡即可無彈窗靜音複製內容；前端圖片自動壓縮。
+#
+# 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
+# ------------------------------------------------------------------------------
+# 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
+#    依賴套件（requirements.txt）：flask, google-genai, requests, pytz, python-dotenv。
+# 2. 必填環境變數：GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_PROTEIN / IRON / WATER / KCAL。
+# 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
+# 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
+# ==============================================================================
 
-    raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
-    if raw_json.startswith("```"):
-        raw_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_json, flags=re.S).strip()
-
-    try:
-        parsed = json.loads(raw_json)
-    except Exception:
-        return "⚠️ 無法解析紀錄內容，請嘗試用更簡潔的文字再輸入一次。"
-
-    has_any = any(parsed.get(k) for k in ("intake", "accounting", "medical", "skincare", "inventory"))
-    if not has_any:
-        if not clean_txt:
-            return "🤔 未偵測到可入表的紀錄項目，請補充文字說明。"
-
-        if any(k in clean_txt for k in ("蛋白", "鐵", "水", "卡路里", "kcal", "熱量", "飲食", "進食", "攝取", "食咗")):
-            target_ymd = ""
-            m_iso = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", clean_txt)
-            m_md = re.search(r"(\d{1,2})\s*(?:月|[-/])\s*(\d{1,2})\s*日?", clean_txt)
-            if m_iso:
-                target_ymd = f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
-            elif m_md:
-                target_ymd = f"{hk_now.year:04d}-{int(m_md.group(1)):02d}-{int(m_md.group(2)):02d}"
-            elif any(w in clean_txt for w in ("昨日", "尋日", "琴日")):
-                target_ymd = (hk_now - timedelta(days=1)).strftime("%Y-%m-%d")
-            elif "前日" in clean_txt:
-                target_ymd = (hk_now - timedelta(days=2)).strftime("%Y-%m-%d")
-            elif any(w in clean_txt for w in ("今日", "今天")):
-                target_ymd = hk_now.strftime("%Y-%m-%d")
-
-            if target_ymd:
-                sh.preload(("intake", "medical record", "targets"))
-                ws = get_ws_ci(sh, "intake")
-                rows = ws.get_all_values() if ws else []
-                tot_p = tot_fe = tot_w = tot_k = 0.0
-                items_out = []
-                for r in rows[1:]:
-                    if _norm_d_str(col_val(r, 0)) != target_ymd:
-                        continue
-                    item_n = col_val(r, 2)
-                    portion = col_val(r, 3)
-                    p_v = safe_float(col_val(r, 4))
-                    fe_v = safe_float(col_val(r, 5))
-                    k_v = safe_float(col_val(r, 6))
-                    w_v = safe_float(portion) if "ml" in portion.lower() else 0.0
-                    tot_p += p_v
-                    tot_fe += fe_v
-                    tot_w += w_v
-                    tot_k += k_v
-                    p_tag = f" ({portion})" if portion else ""
-                    items_out.append(f"• {item_n}{p_tag}：蛋白 {p_v:g}g / 鐵 {fe_v:g}mg / {k_v:g}kcal")
-                if not items_out:
-                    return f"📭 {target_ymd} 尚無任何 intake 飲食紀錄。"
-                t_p, t_fe, t_w, t_kcal = _calc_smart_targets(sh)
-                def _gap(cur, tgt, unit):
-                    diff = round(tgt - cur, 1)
-                    return f"{cur:g}{unit} / {tgt:g}{unit}（✅ 已達標）" if diff <= 0 else f"{cur:g}{unit} / {tgt:g}{unit}（尚差 {diff:g}{unit}）"
-                return (
-                    f"🥗 {target_ymd} 營養攝取進度與目標：\n"
-                    f"• 蛋白質：{_gap(round(tot_p, 1), t_p, 'g')}\n"
-                    f"• 鐵質：{_gap(round(tot_fe, 1), t_fe, 'mg')}\n"
-                    f"• 水分：{_gap(round(tot_w, 0), t_w, 'ml')}\n"
-                    f"• 熱量：{_gap(round(tot_k, 0), t_kcal, 'kcal')}\n\n"
-                    f"明細如下：\n" + "\n".join(items_out)
-                )
-
-        rec_30d = get_recent_30d_records(sh, hk_now)
-        q_prompt = (
-            f"你是專屬個人數據查詢助手。今日香港時間：{ts_str}。\n"
-            "請根據以下用戶最近 30 日的 Google Sheets 真實紀錄，用簡潔準確的繁體中文直接回答用戶問題（若需要加總或比較請逐項精準計算核對，不要使用 ** 星號，無相關紀錄請如實說明）：\n\n"
-            f"{rec_30d}\n\n用戶問題：{clean_txt}"
-        )
-        return call_gemini_smart([q_prompt], use_search=False, json_mode=False).strip()
-# === [PART 5C/9] END ===
 
 
 
