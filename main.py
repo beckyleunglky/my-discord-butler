@@ -1179,11 +1179,8 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
-
-
 # === [PART 5C/9] START ===
-# 【功能備註】Record 多模態解析執行（C段：無可入表項目時自動讀取近30日五大分頁紀錄進行問答）
+# 【功能備註】Record 多模態解析執行（C段：指定日期Python零誤差營養精準計算 ＋ 近30日五大分頁問答）
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"] + [_b64_to_part(img_b64) for img_b64 in (imgs or [])]
 
     raw_json = call_gemini_smart(parts, use_search=False, json_mode=True).strip()
@@ -1199,14 +1196,63 @@ def process_message(user_id, text, imgs, proj):
     if not has_any:
         if not clean_txt:
             return "🤔 未偵測到可入表的紀錄項目，請補充文字說明。"
+
+        if any(k in clean_txt for k in ("蛋白", "鐵", "水", "卡路里", "kcal", "熱量", "飲食", "進食", "攝取", "食咗")):
+            target_ymd = ""
+            m_iso = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", clean_txt)
+            m_md = re.search(r"(\d{1,2})\s*(?:月|[-/])\s*(\d{1,2})\s*日?", clean_txt)
+            if m_iso:
+                target_ymd = f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
+            elif m_md:
+                target_ymd = f"{hk_now.year:04d}-{int(m_md.group(1)):02d}-{int(m_md.group(2)):02d}"
+            elif any(w in clean_txt for w in ("昨日", "尋日", "琴日")):
+                target_ymd = (hk_now - timedelta(days=1)).strftime("%Y-%m-%d")
+            elif "前日" in clean_txt:
+                target_ymd = (hk_now - timedelta(days=2)).strftime("%Y-%m-%d")
+            elif any(w in clean_txt for w in ("今日", "今天")):
+                target_ymd = hk_now.strftime("%Y-%m-%d")
+
+            if target_ymd:
+                ws = get_ws_ci(sh, "intake")
+                rows = ws.get_all_values() if ws else []
+                tot_p = tot_fe = tot_w = tot_k = 0.0
+                items_out = []
+                for r in rows[1:]:
+                    d_iso = norm_date_iso(col_val(r, 0))
+                    if d_iso != target_ymd:
+                        continue
+                    item_n = col_val(r, 2)
+                    portion = col_val(r, 3)
+                    p_v = safe_float(col_val(r, 4))
+                    fe_v = safe_float(col_val(r, 5))
+                    k_v = safe_float(col_val(r, 6))
+                    w_v = safe_float(portion) if "ml" in portion.lower() else 0.0
+                    tot_p += p_v
+                    tot_fe += fe_v
+                    tot_w += w_v
+                    tot_k += k_v
+                    p_tag = f" ({portion})" if portion else ""
+                    items_out.append(f"• {item_n}{p_tag}：蛋白 {p_v:g}g / 鐵 {fe_v:g}mg / {k_v:g}kcal")
+                if not items_out:
+                    return f"📭 {target_ymd} 尚無任何 intake 飲食紀錄。"
+                return (
+                    f"🥗 {target_ymd} 營養攝取精準統計：\n"
+                    f"• 蛋白質：{tot_p:g}g\n"
+                    f"• 鐵質：{tot_fe:g}mg\n"
+                    f"• 水分：{tot_w:g}ml\n"
+                    f"• 熱量：{tot_k:g}kcal\n\n"
+                    f"明細如下：\n" + "\n".join(items_out)
+                )
+
         rec_30d = get_recent_30d_records(sh, hk_now)
         q_prompt = (
             f"你是專屬個人數據查詢助手。今日香港時間：{ts_str}。\n"
-            "請根據以下用戶最近 30 日的 Google Sheets 真實紀錄，用簡潔準確的繁體中文直接回答用戶問題（若需要加總或比較請準確計算，無相關紀錄請如實說明）：\n\n"
+            "請根據以下用戶最近 30 日的 Google Sheets 真實紀錄，用簡潔準確的繁體中文直接回答用戶問題（若需要加總或比較請逐項精準計算核對，不要使用 ** 星號，無相關紀錄請如實說明）：\n\n"
             f"{rec_30d}\n\n用戶問題：{clean_txt}"
         )
         return call_gemini_smart([q_prompt], use_search=False, json_mode=False).strip()
 # === [PART 5C/9] END ===
+
 
     
 
