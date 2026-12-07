@@ -11,7 +11,7 @@
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
-#    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 TTL 快取）。
+#    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 20秒 TTL 快取）。
 #    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
 #    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作（非同步背景線程寫入）。
 #    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
@@ -22,10 +22,12 @@
 #                                    #列號區間查詢（如 intake #100-#110）與已入表修改/刪除、餐飲vs食材分流、
 #                                    漏填付款方式追問、1.2.3.編號預覽與指定編號修改。
 #    - PART 6A/6B/6C/9             ：全平台自適應雙主題網頁（HTML_CSS_BASE + HTML_CSS_MODAL_PC + HTML_BODY：
-#                                    全白無Logo啟動、電腦白底黑字/手機黑底白字精準切換、頂部上下兩列標籤皆滿版
-#                                    等寬Fit-to-Screen、內嵌無彈窗To-Do視圖、全屏Fit-to-Screen +Project頁面）。
+#                                    全白無Logo啟動、10px俐落小圓角防吃字、手機100%高度貼齊防裁切、電腦白底黑字/
+#                                    手機黑底白字精準切換、頂部上下兩列標籤皆滿版等寬、內嵌無彈窗To-Do視圖、
+#                                    全屏Fit-to-Screen +Project頁面、可折疊Stat查詢抽屜）。
 #    - PART 7A/7B/7C/7D/9          ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
-#                                    Record 本地最後 10 條對話記憶、頂列精簡四掣無彈窗切換、To-Do 編輯與雙向勾選）。
+#                                    Record 本地最後 10 條對話記憶、頂列精簡四掣無彈窗切換、可折疊 📊 Stat 抽屜、
+#                                    精簡按鈕字眼 📊 Stat / 📋 Copy / ✅ OK / 🗑️ Del、To-Do 編輯與雙向勾選）。
 #    - PART 8A & 8B/9              ：PNG 圖示生成（/icon.png 五角星與 /blank.png 純白啟動底圖）、可 Install App 的
 #                                    純白 PWA Manifest、PIN 驗證、首頁與 To-Do 讀寫/修改/勾選 API 路由。
 #    - PART 9/9                    ：雲端專案管理路由（新建/改名/刪除）、/api/chat 對話主路由與伺服器啟動入口。
@@ -43,7 +45,7 @@
 # 三、四大功能模組與 Google Sheets 數據分流規則
 # ------------------------------------------------------------------------------
 # 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
-#    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示編號預覽確認卡片（✅ Confirm / 🗑️ Cancel）。
+#    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示編號預覽確認卡片（✅ OK / 🗑️ Del）。
 #    - 餐飲進食 vs 買食材嚴格區分：
 #      • 出街食飯／即時飲品消費（如「午餐拉麵 $88 八達通」）：同時寫入 intake（營養）及 accounting（開支）。
 #      • 純買食材／超市貨品（如「買乳酪 2盒 $171」或帶 [accounting]）：只進 accounting，絕不塞入 intake。
@@ -56,12 +58,12 @@
 #      • 正式入表時自動回報寫入的試算表列號（如 `intake #112、accounting #48`）。
 #      • 零 AI 消耗直接調閱：`intake #100-#110`、`accounting #48`、`查紀錄`。
 #      • 精準修改/刪除已入表資料：`改 accounting #48 總計 110`、`刪 intake #105`（透過 GAS update / delete 執行）。
-#    - 零 AI 消耗五大快捷查詢（查詢列固定順序）：
+#    - 零 AI 消耗五大快捷查詢（收納於底部「📊 Stat」可折疊抽屜，點開選完自動收合不佔空間）：
 #      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
 #      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
 #      • 💸 Expense  ：accounting 當月總開支，分別按「每個分類」及「每個付款方式」加總。
 #      • ✨ Skin     ：skin care 最近 7 日護膚品/美容儀使用紀錄 ＋ 最後 2 次膚況摘要紀錄。
-#      • 📦 Inventory：各物品最新存貨餘數（自動帶出單位如盒/粒/支）。
+#      • 📦 Stock    ：各物品最新存貨餘數（自動帶出單位如盒/粒/支）。
 #    - 近 30 日 record 自然語言查詢：凡輸入純問句且無可入表項目時，自動讀取五大分頁最近 30 日明細問答。
 #    - 出入庫與單位規則：Inventory（嚴格 5 欄：[日期, 項目, 出入庫數量, 單位, 剩餘]）僅在明確提及
 #      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒）並沿用歷史單位。
@@ -83,13 +85,14 @@
 #
 # 四、前端 UI/UX 保留項目
 # ------------------------------------------------------------------------------
-# 1. 雙平台雙主題自適應與可 Install PWA：manifest.json 指向純白 /blank.png（192x192 / 512x512），確保新裝置
-#    支援「安裝應用程式（Install App）」同時保持純白無置中 Logo 啟動；透過 hover/pointer 與 maxTouchPoints
-#    精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機/觸控裝置保持深色黑底白字。
+# 1. 雙平台雙主題自適應、10px 俐落小圓角與可 Install PWA：manifest.json 指向純白 /blank.png（192x192 / 512x512），
+#    確保新裝置支援「安裝應用程式（Install App）」同時保持純白無置中 Logo 啟動；透過 hover/pointer 與
+#    maxTouchPoints 精準識別電腦滑鼠裝置（html.is-pc）自動切換為純白底黑字清爽介面；手機/觸控裝置保持深色黑底白字；
+#    全站按鈕與輸入框統一採用 10px 俐落小圓角防吃字，並以 -webkit-fill-available / 100dvh 貼齊手機高度。
 # 2. 頂部雙列滿版等寬導航：上下兩行標籤列皆設定 flex: 1 均分拉滿整個螢幕寬度；第一行顯示精簡四掣
 #    （📝 Record、💬 Chat、🖼️ To Txt、📌 To-Do）；第二行配置 ➕ Project 全屏 Fit-to-Screen 管理頁面（100dvh 滿屏）
 #    ＋ 自訂 Project（配 Close 與 Clear 雙掣）。
-# 3. 底部三層順手排版：查詢列（僅 Record 顯示）＋ 操作與媒體列（📸/🖼️/📋 Copy/✅ Confirm/🗑️ Cancel）＋ 輸入列。
+# 3. 底部雙層順手排版（不佔垂直空間）：可折疊 Stat 抽屜（預設隱藏）＋ 操作與媒體列（📸/🖼️/📊 Stat/📋 Copy/✅ OK/🗑️ Del）＋ 輸入列。
 # 4. 氣泡互動與時間戳：訊息氣泡右下角顯示本地 HH:MM 時間戳，輕點任何氣泡即可無彈窗靜音複製內容；前端圖片自動壓縮。
 #
 # 五、Render 部署與 Google Apps Script（GAS）運維設定（Ops Record）
@@ -100,6 +103,8 @@
 # 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
 # 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
 # ==============================================================================
+
+
 
 
 
