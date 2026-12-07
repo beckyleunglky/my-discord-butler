@@ -1186,9 +1186,8 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
 # === [PART 6A/9] START ===
-# 【功能備註】前端網頁基礎頭與手機深色主題CSS（A段：全白啟動、手機100%高度貼齊防裁切、Summary選單樣式）
+# 【功能備註】前端網頁基礎頭與手機深色主題CSS（A段：全白啟動、手機100%高度貼齊、俐落10px小圓角防吃字）
 HTML_CSS_BASE = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1202,33 +1201,32 @@ HTML_CSS_BASE = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="
 html{margin:0;padding:0;width:100%;height:100%;height:-webkit-fill-available;overflow:hidden;background:#ffffff}
 body{margin:0;padding:0;width:100%;height:100dvh;height:100%;min-height:-webkit-fill-available;overflow:hidden;font-family:-apple-system,sans-serif;background:#ffffff;color:#f8fafc;display:flex;justify-content:center}
 .app-shell{width:100%;max-width:960px;height:100%;max-height:100dvh;background:#0f172a;display:flex;flex-direction:column;border-left:1px solid #1e293b;border-right:1px solid #1e293b;overflow:hidden}
-.tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:7px 10px;display:flex;flex-direction:column;gap:6px;z-index:10}
-.tabs-row{display:flex;gap:6px;align-items:center;width:100%}
-#fixedTabs .tab,#projTabs .tab{flex:1;min-width:0;padding:0 6px;overflow:hidden;text-overflow:ellipsis}
+.tabs-wrap{flex-shrink:0;width:100%;background:#1e293b;border-bottom:1px solid #334155;padding:7px 8px;display:flex;flex-direction:column;gap:6px;z-index:10}
+.tabs-row{display:flex;gap:5px;align-items:center;width:100%}
+#fixedTabs .tab,#projTabs .tab{flex:1;min-width:0;padding:0 4px;overflow:hidden;text-overflow:ellipsis}
 #projTabs{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 #projTabs::-webkit-scrollbar{display:none}
-.tab,.chip{height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;border-radius:999px;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
+.tab,.chip{height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0 8px;border-radius:10px;font-size:12.5px;line-height:1;white-space:nowrap;cursor:pointer;transition:filter .15s}
 .tab:hover,.chip:hover,.ico-btn:hover{filter:brightness(1.08)}
 .tab{background:#0f172a;color:#cbd5e1;border:1px solid #334155}
 .tab.active{background:#9a5b13 !important;color:#fef3c7 !important;border:1px solid #d97706 !important;font-weight:600}
 .tab.add{background:#334155;color:#f8fafc;border:1px solid #475569;font-weight:600}
 #chat{flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:12px;display:flex;flex-direction:column;gap:10px;background:#0f172a}
-.msg{max-width:85%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
+.msg{max-width:86%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;line-height:1.5;font-size:15px;word-break:break-word;overflow-wrap:anywhere}
 .u{align-self:flex-end;background:#78350f;color:#fef3c7;border:1px solid #b45309}.b{align-self:flex-start;background:#1e293b;color:#f8fafc;border:1px solid #334155}
-.sum-drawer{flex-shrink:0;width:100%;display:none;flex-wrap:nowrap;gap:5px;padding:6px 10px 2px;background:#1e293b;border-top:1px solid #334155}
-.act-bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:5px;padding:6px 10px 4px;background:#1e293b;align-items:center}
+.sum-drawer{flex-shrink:0;width:100%;display:none;flex-wrap:nowrap;gap:4px;padding:6px 8px 2px;background:#1e293b;border-top:1px solid #334155}
+.act-bar{flex-shrink:0;width:100%;display:flex;flex-wrap:nowrap;gap:4px;padding:6px 8px 4px;background:#1e293b;align-items:center}
 .act-bar.top-bd{border-top:1px solid #334155}
-.act-btns{flex:1;min-width:0;display:flex;gap:5px}
-.chip{flex:1;min-width:0;padding:0 4px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+.act-btns{flex:1;min-width:0;display:flex;gap:4px}
+.chip{flex:1;min-width:0;padding:0 3px;background:#334155;color:#fff;border:none;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600}
 .chip.danger{background:#991b1b;color:#fff}.chip.ok{background:#9a5b13;color:#fef3c7;border:1px solid #d97706}
-.inp{flex-shrink:0;width:100%;display:flex;gap:8px;padding:4px 10px calc(10px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
-.ico-btn{height:34px;padding:0 10px;font-size:16px;cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:999px;color:#f8fafc}
-.badge{position:absolute;top:-5px;right:-4px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:10px;display:none}
-input[type=text]{flex:1;min-width:0;height:40px;padding:0 14px;border-radius:999px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
-button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 16px;border-radius:999px;font-size:14.5px;font-weight:600;cursor:pointer}
+.inp{flex-shrink:0;width:100%;display:flex;gap:6px;padding:4px 8px calc(10px + env(safe-area-inset-bottom));background:#1e293b;align-items:center}
+.ico-btn{height:34px;padding:0 9px;font-size:16px;cursor:pointer;flex-shrink:0;position:relative;display:inline-flex;align-items:center;justify-content:center;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#f8fafc}
+.badge{position:absolute;top:-5px;right:-4px;background:#ef4444;color:#fff;font-size:10px;font-weight:700;padding:1px 5px;border-radius:8px;display:none}
+input[type=text]{flex:1;min-width:0;height:40px;padding:0 12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:15px}
+button.send{flex-shrink:0;height:40px;background:#9a5b13;color:#fef3c7;border:1px solid #d97706;padding:0 14px;border-radius:10px;font-size:14.5px;font-weight:600;cursor:pointer}
 """
 # === [PART 6A/9] END ===
-
 
 
 
@@ -1606,9 +1604,8 @@ function openProjectManager(){
 
 
 
-
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列四掣切換與可折疊Summary抽屜）
+# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列四掣切換與可折疊Stat抽屜）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1680,7 +1677,7 @@ async function loadAll(keepCur = false){
     let reason = e.name === "AbortError" ? "連線超過 25 秒（後端或 Google Sheets 喚醒中）" : e.message;
     loadBubble.innerText = "⚠️ 載入失敗：" + reason;
     let bar = document.getElementById("chips"), actBar = document.getElementById("actBar");
-    if(bar){ bar.style.display = "flex"; bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重新連線", () => loadAll(false), "ok")); }
+    if(bar){ bar.style.display = "flex"; bar.innerHTML = ""; bar.appendChild(makeChip("🔄 重連", () => loadAll(false), "ok")); }
     if(actBar) actBar.classList.remove("top-bd");
   }
 }
@@ -1779,14 +1776,14 @@ function renderChat(){
     bar.appendChild(makeChip("🩺 Body", () => runSummary("Body"), ""));
     bar.appendChild(makeChip("💸 Expense", () => runSummary("Expense"), ""));
     bar.appendChild(makeChip("✨ Skin", () => runSummary("Skin"), ""));
-    bar.appendChild(makeChip("📦 Inventory", () => runSummary("Inventory"), ""));
-    actBtns.appendChild(makeChip("📊 Summary", toggleSummaryDrawer, ""));
+    bar.appendChild(makeChip("📦 Stock", () => runSummary("Inventory"), ""));
+    actBtns.appendChild(makeChip("📊 Stat", toggleSummaryDrawer, ""));
     actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
-    actBtns.appendChild(makeChip("✅ Confirm", () => quick("ok"), "ok"));
-    actBtns.appendChild(makeChip("🗑️ Cancel", () => quick("取消"), ""));
+    actBtns.appendChild(makeChip("✅ OK", () => quick("ok"), "ok"));
+    actBtns.appendChild(makeChip("🗑️ Del", () => quick("取消"), ""));
   } else if(p.id === "ocr"){
     actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, "ok"));
-    actBtns.appendChild(makeChip("🧹 清空畫面", () => { p.msgs = []; renderChat(); }, ""));
+    actBtns.appendChild(makeChip("🧹 清空", () => { p.msgs = []; renderChat(); }, ""));
   } else if(p.id === "advisor"){
     actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
   } else {
@@ -1810,7 +1807,6 @@ function copyLastBotMsg(btn){
 }
 """
 # === [PART 7C/9] END ===
-
 
 
 
