@@ -989,7 +989,7 @@ def handle_row_range_query(sh, clean_txt):
     return "\n".join(lines)
 
 def handle_row_edit_or_delete(sh, clean_txt):
-    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s+(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)\$", clean_txt.strip(), flags=re.I)
+    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s*(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)\$", clean_txt.strip(), flags=re.I)
     if not m:
         return None
     op = m.group(1).lower()
@@ -1034,6 +1034,7 @@ def handle_row_edit_or_delete(sh, clean_txt):
     except Exception as ex:
         return f"⚠️ 修改失敗：{str(ex)}"
 # === [PART 5A4/9] END ===
+
 
 
 
