@@ -1213,13 +1213,28 @@ def process_message(user_id, text, imgs, proj):
                 target_ymd = hk_now.strftime("%Y-%m-%d")
 
             if target_ymd:
+                hk_tz = pytz.timezone("Asia/Hong_Kong")
+                def _to_hk_ymd(raw_d):
+                    s = str(raw_d or "").strip()
+                    if not s:
+                        return ""
+                    if "T" in s:
+                        try:
+                            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                            if dt.tzinfo is None:
+                                dt = pytz.UTC.localize(dt)
+                            return dt.astimezone(hk_tz).strftime("%Y-%m-%d")
+                        except Exception:
+                            return s[:10]
+                    m0 = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
+                    return f"{int(m0.group(1)):04d}-{int(m0.group(2)):02d}-{int(m0.group(3)):02d}" if m0 else s[:10]
+
                 ws = get_ws_ci(sh, "intake")
                 rows = ws.get_all_values() if ws else []
                 tot_p = tot_fe = tot_w = tot_k = 0.0
                 items_out = []
                 for r in rows[1:]:
-                    d_iso = norm_date_iso(col_val(r, 0))
-                    if d_iso != target_ymd:
+                    if _to_hk_ymd(col_val(r, 0)) != target_ymd:
                         continue
                     item_n = col_val(r, 2)
                     portion = col_val(r, 3)
