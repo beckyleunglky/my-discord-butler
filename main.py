@@ -1002,7 +1002,7 @@ def handle_row_edit_or_delete(sh, clean_txt):
     rows = ws.get_all_values()
     if row_idx < 2 or row_idx > len(rows):
         return f"⚠️ `{s_title}` 第 `#{row_idx}` 列不存在或為標題列（有效範圍 `#2`–`#{len(rows)}`）。"
-    old_row = list(rows[row_idx - 1])
+    old_row = [str(x) for x in rows[row_idx - 1]]
 
     if op in ("刪", "刪除", "del", "delete"):
         ok, err = _gas_post_row(s_title, {"action": "delete", "row_index": row_idx})
@@ -1030,10 +1030,11 @@ def handle_row_edit_or_delete(sh, clean_txt):
         ok, err = _gas_post_row(s_title, {"action": "update", "row_index": row_idx, "row": new_row})
         if not ok:
             return f"⚠️ 更新試算表失敗：{err}"
-        return f"✅ 已更新 **{s_title} #{row_idx}**：\n• 原：{' | '.join(str(x) for x in old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
+        return f"✅ 已更新 **{s_title} #{row_idx}**：\n• 原：{' | '.join(old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
     except Exception as ex:
         return f"⚠️ 修改失敗：{str(ex)}"
 # === [PART 5A4/9] END ===
+
 
 
 
