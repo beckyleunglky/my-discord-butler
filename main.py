@@ -12,16 +12,17 @@
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
 #    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 20秒 TTL 快取）。
-#    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎。
+#    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎
+#                                    （含 503/429 雙輪退避重試與全備用模型自動輪詢）。
 #    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作（非同步背景線程寫入）。
 #    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                                    新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat/Project 聯網問答
 #                                    （去八股開場白、禁用 ### 與 *** 繁雜符號）。
-#    - PART 5A/5A1/5A2/5A3/5A4/9   ：Record 庫存餘數與單位記憶計算（5欄）、補記指定日期寫入五大分頁並自動回報#列號、
-#                                    零AI消耗快速查詢（Diet/Body/Expense/Skin/Stock）、近30日明細問答、to-do 4欄讀寫、
-#                                    #列號區間查詢（如 intake #100-#110）與已入表修改/刪除。
-#    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、補記過去日期解析（YYYY-MM-DD）、
-#                                    漏填付款方式追問、1.2.3.編號預覽（含補記日期標籤）與指定編號修改。
+#    - PART 5A/5A1/5A2/5A3/5A4/9   ：Record 庫存 6 欄（含牌子）分牌子餘數計算與雙層統計、補記指定日期寫入五大分頁
+#                                    並自動回報#列號、零AI消耗快速查詢（Diet/Body/Expense/Skin/Stock）、
+#                                    近30日明細問答、to-do 4欄讀寫、#列號區間查詢（如 intake #100-#110）與已入表修改/刪除。
+#    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、補記過去日期解析（YYYY-MM-DD）、Inventory 分離
+#                                    品項與牌子提取、漏填付款方式追問、1.2.3.編號預覽（含補記日期與牌子標籤）與修改。
 #    - PART 6A/6B/6C/9             ：全平台自適應雙主題網頁（HTML_CSS_BASE + HTML_CSS_MODAL_PC + HTML_BODY：
 #                                    全白無Logo啟動、10px俐落小圓角防吃字、手機100%高度貼齊防裁切、電腦白底黑字/
 #                                    手機黑底白字精準切換、頂部上下兩列標籤皆滿版等寬、內嵌無彈窗To-Do視圖、
@@ -37,7 +38,7 @@
 # ------------------------------------------------------------------------------
 # 1. 零硬編碼模型版本：必須保留 client.models.list() 動態過濾預覽、實驗、生圖及語音模型
 #    （image/imagen/veo/tts/audio/live/customtools/preview/exp），優先選用最多 4 個正式版
-#    Flash-Lite / Flash 對話模型，配置超時與自動降級重試，絕不寫死模型版本號。
+#    Flash-Lite / Flash 對話模型，配置 503/429 雙輪退避重試與自動降級輪詢，絕不寫死模型版本號。
 # 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
 #    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
 # 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
@@ -67,10 +68,11 @@
 #      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
 #      • 💸 Expense  ：accounting 當月總開支，分別按「每個分類」及「每個付款方式」加總。
 #      • ✨ Skin     ：skin care 最近 7 日護膚品/美容儀使用紀錄 ＋ 最後 2 次膚況摘要紀錄。
-#      • 📦 Stock    ：各物品最新存貨餘數（自動帶出單位如盒/粒/支）。
+#      • 📦 Stock    ：分牌子列出各物品最新存貨餘數（多牌子品項自動加總顯示總計，自動帶出單位）。
 #    - 近 30 日 record 自然語言查詢：凡輸入純問句且無可入表項目時，自動讀取五大分頁最近 30 日明細問答。
-#    - 出入庫與單位規則：Inventory（嚴格 5 欄：[日期, 項目, 出入庫數量, 單位, 剩餘]）僅在明確提及
-#      「入庫」（正數）或「出庫」（負數）時才觸發；支援包裝乘法自動換算（如「30粒x10」→ +300粒）並沿用歷史單位。
+#    - 出入庫與牌子/單位規則：Inventory（嚴格 6 欄：[日期, 項目, 牌子, 出入庫數量, 單位, 剩餘]）僅在明確提及
+#      「入庫」（正數）或「出庫」（負數）時才觸發；自動分離品項與牌子按 (項目, 牌子) 獨立累計結餘，
+#      支援包裝乘法自動換算（如「30粒x10」→ +300粒）並沿用同牌子或同品項歷史單位。
 #    - 對話紀錄絕不寫入 chat_logs，前端透過 localStorage["butler_record_recent"] 本地記憶並還原最近 10 條對話。
 # 2. 📌 To-Do 內嵌式隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
@@ -594,40 +596,55 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
 
 # === [PART 5A/9] START ===
-# 【功能備註】Record 庫存查詢、日期解析輔助與行列編號格式化（A段）
+# 【功能備註】Record 庫存6欄（含牌子）分牌子餘數計算、雙層統計與日期解析輔助（A段）
 PENDING_RECORDS = {}
 
 def get_inventory_info(sh):
     ws = get_ws_ci(sh, "Inventory")
     if not ws:
-        return {}, {}
+        return {}, {}, {}
     rows = ws.get_all_values()
-    balances, units = {}, {}
+    balances, units, item_units = {}, {}, {}
     for r in rows[1:]:
-        if len(r) < 3:
+        if len(r) < 4:
             continue
         item = col_val(r, 1)
         if not item:
             continue
-        qty = safe_float(col_val(r, 2))
-        u = col_val(r, 3) if len(r) >= 5 else ""
+        brand = col_val(r, 2)
+        qty = safe_float(col_val(r, 3))
+        u = col_val(r, 4)
+        key = (item, brand)
         if u:
-            units[item] = u
-        balances[item] = round(balances.get(item, 0.0) + qty, 2)
-    return balances, units
+            units[key] = u
+            item_units[item] = u
+        balances[key] = round(balances.get(key, 0.0) + qty, 2)
+    return balances, units, item_units
 
 def get_inventory_balances(sh):
-    balances, _ = get_inventory_info(sh)
+    balances, _, _ = get_inventory_info(sh)
     return balances
 
 def handle_inventory_query(sh):
-    balances, units = get_inventory_info(sh)
+    balances, units, item_units = get_inventory_info(sh)
     if not balances:
         return "📦 目前 Inventory 尚無任何出入庫紀錄。"
+    grouped = {}
+    for (item, brand), rem in balances.items():
+        u = units.get((item, brand)) or item_units.get(item, "")
+        grouped.setdefault(item, []).append((brand, rem, u))
     lines = ["📦 目前最新存貨餘數："]
-    for item, rem in balances.items():
-        u = units.get(item, "")
-        lines.append(f"• {item}：{rem:g}{u}")
+    for item, entries in grouped.items():
+        if len(entries) == 1 and not entries[0][0]:
+            _, rem, u = entries[0]
+            lines.append(f"• {item}：{rem:g}{u}")
+        else:
+            tot = round(sum(x[1] for x in entries), 2)
+            u_main = entries[0][2] or item_units.get(item, "")
+            lines.append(f"• **{item}**（總計：{tot:g}{u_main}）：")
+            for brand, rem, u in entries:
+                b_label = brand if brand else "無指定牌子"
+                lines.append(f"   - {b_label}：{rem:g}{u}")
     return "\n".join(lines)
 
 def _fmt_row_tag(sheet_name, start_r, count):
@@ -649,8 +666,12 @@ def _resolve_rec_date(item_dict, fallback_ymd):
 
 
 
+
+
+
+
 # === [PART 5A1/9] START ===
-# 【功能備註】五大分頁正式寫入Google Sheets引擎（支援補記指定日期並自動回報#列號）
+# 【功能備註】五大分頁正式寫入Google Sheets引擎（支援補記指定日期與Inventory 6欄含牌子寫入）
 def commit_pending_to_sheets(sh, data, hk_now):
     preload_map = [
         ("intake", "intake"), ("accounting", "accounting"),
@@ -730,26 +751,29 @@ def commit_pending_to_sheets(sh, data, hk_now):
     if inv_moves:
         ws = get_ws_ci(sh, "Inventory")
         if not ws:
-            ws = sh.add_worksheet(title="Inventory", rows=1000, cols=5)
-            ws.append_row(["日期", "項目", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
+            ws = sh.add_worksheet(title="Inventory", rows=1000, cols=6)
+            ws.append_row(["日期", "項目", "牌子", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
         elif not ws.get_all_values():
-            ws.append_row(["日期", "項目", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
+            ws.append_row(["日期", "項目", "牌子", "出入庫數量", "單位", "剩餘"], value_input_option="USER_ENTERED")
 
         start_r = len(ws.get_all_values()) + 1
-        cur_bal, cur_units = get_inventory_info(sh)
+        cur_bal, cur_units, item_units = get_inventory_info(sh)
         added_cnt = 0
         for mv in inv_moves:
             d_use = _resolve_rec_date(mv, date_str)
             item_name = str(mv.get("item", "")).strip()
+            brand_name = str(mv.get("brand", "")).strip()
             delta = safe_float(mv.get("delta", 0))
             if not item_name or delta == 0:
                 continue
-            u = str(mv.get("unit", "")).strip() or cur_units.get(item_name, "")
+            key = (item_name, brand_name)
+            u = str(mv.get("unit", "")).strip() or cur_units.get(key) or item_units.get(item_name, "")
             if u:
-                cur_units[item_name] = u
-            new_rem = round(cur_bal.get(item_name, 0.0) + delta, 2)
-            cur_bal[item_name] = new_rem
-            ws.append_row([d_use, item_name, delta, u, new_rem], value_input_option="USER_ENTERED")
+                cur_units[key] = u
+                item_units[item_name] = u
+            new_rem = round(cur_bal.get(key, 0.0) + delta, 2)
+            cur_bal[key] = new_rem
+            ws.append_row([d_use, item_name, brand_name, delta, u, new_rem], value_input_option="USER_ENTERED")
             added_cnt += 1
         if added_cnt > 0:
             saved_notes.append(_fmt_row_tag("Inventory", start_r, added_cnt))
@@ -1124,7 +1148,7 @@ def process_message(user_id, text, imgs, proj):
 
 
 # === [PART 5B2/9] START ===
-# 【功能備註】五大分頁結構化解析Prompt（支援提取自訂補記日期 YYYY-MM-DD）（B2段）
+# 【功能備註】五大分頁結構化解析Prompt（支援補記日期 YYYY-MM-DD 與 Inventory 分離品項/牌子）（B2段）
     prompt = (
         f"目前香港今日日期：{today_ymd}（{hk_now.strftime('%A')}）。\n"
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
@@ -1133,7 +1157,7 @@ def process_message(user_id, text, imgs, proj):
         '  "accounting": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
         '  "medical": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
         '  "skincare": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
-        '  "inventory": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
+        '  "inventory": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "item": "物品通用名稱(如面膜/護髮素/維他命C)", "brand": "牌子名稱(如肌研/Torriden/Joseristine，無提及則留空字串)", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/塊/支/包/罐/個(無提及則留空字串)"}]\n'
         "}\n"
         "【嚴格規則】\n"
         "0. 日期解析規則（極重要！）：若用戶有寫明過去或指定日期（如「12月4日」、「12/04」、「尋日」、「昨日」、「前日」），請對照今日日期（" + today_ymd + "）換算並填入 \"date\": \"YYYY-MM-DD\"（例如 12月4日 填 \"2026-12-04\"）；若無提及任何日期，\"date\" 必須留空字串 \"\"。\n"
@@ -1145,11 +1169,13 @@ def process_message(user_id, text, imgs, proj):
         "3. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他；單價與數量明確時，total 必須等於 qty * unit_price；若用戶無提及付款方式，payment 必須留空字串 \"\"（不可亂猜）。\n"
         "4. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
         "5. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare。\n"
-        "6. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta；明確提及「出庫」時才填入負數 delta；支援包裝乘法（如「30粒x10」→ 300 粒）。\n"
+        "6. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta；明確提及「出庫」時才填入負數 delta；務必將「item（品項）」與「brand（牌子）」分開填寫（如「面膜 肌研 入庫 30塊」→ item=\"面膜\", brand=\"肌研\"）；支援包裝乘法（如「30粒x10」→ 300 粒）。\n"
         "7. 若無該類別紀錄，回傳空陣列 []。"
         f"{prev_ctx}"
     )
 # === [PART 5B2/9] END ===
+
+
 
 
 
@@ -1185,8 +1211,9 @@ def process_message(user_id, text, imgs, proj):
     
 
 
+
 # === [PART 5D/9] START ===
-# 【功能備註】五大分頁編號預覽卡片生成（含補記日期標籤顯示）與漏填付款方式追問
+# 【功能備註】五大分頁編號預覽卡片生成（含補記日期與Inventory牌子顯示）與漏填付款方式追問
     PENDING_RECORDS[user_id] = parsed
     today_ymd = hk_now.strftime("%Y-%m-%d")
     def _d_tag(obj):
@@ -1218,15 +1245,18 @@ def process_message(user_id, text, imgs, proj):
         item_lines.append(f"{idx}. ✨ [skin care]{_d_tag(sc)}（{per}）{prod}{dev}{cond}")
         idx += 1
     if parsed.get("inventory"):
-        cur_bal, cur_units = get_inventory_info(sh)
+        cur_bal, cur_units, item_units = get_inventory_info(sh)
         for mv in parsed.get("inventory"):
             iname = str(mv.get("item", "")).strip()
+            bname = str(mv.get("brand", "")).strip()
             d = safe_float(mv.get("delta", 0))
             if iname and d != 0:
-                u = str(mv.get("unit", "")).strip() or cur_units.get(iname, "")
-                after = round(cur_bal.get(iname, 0.0) + d, 2)
+                key = (iname, bname)
+                u = str(mv.get("unit", "")).strip() or cur_units.get(key) or item_units.get(iname, "")
+                after = round(cur_bal.get(key, 0.0) + d, 2)
                 sign = "+" if d > 0 else ""
-                item_lines.append(f"{idx}. 📦 [Inventory]{_d_tag(mv)} {iname}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
+                b_txt = f"（{bname}）" if bname else ""
+                item_lines.append(f"{idx}. 📦 [Inventory]{_d_tag(mv)} {iname}{b_txt}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
                 idx += 1
 
     missing_pay = any(not str(ex.get("payment", "")).strip() for ex in (parsed.get("accounting") or []))
