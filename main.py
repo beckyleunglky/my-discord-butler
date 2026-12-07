@@ -595,6 +595,8 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
 
 
+
+
 # === [PART 5A/9] START ===
 # 【功能備註】Record 庫存6欄（含牌子）分牌子餘數計算、雙層統計與日期解析輔助（A段）
 PENDING_RECORDS = {}
@@ -641,7 +643,7 @@ def handle_inventory_query(sh):
         else:
             tot = round(sum(x[1] for x in entries), 2)
             u_main = entries[0][2] or item_units.get(item, "")
-            lines.append(f"• **{item}**（總計：{tot:g}{u_main}）：")
+            lines.append(f"• {item} [總計：{tot:g}{u_main}]：")
             for brand, rem, u in entries:
                 b_label = brand if brand else "無指定牌子"
                 lines.append(f"   - {b_label}：{rem:g}{u}")
@@ -662,8 +664,6 @@ def _resolve_rec_date(item_dict, fallback_ymd):
         return f"{fallback_ymd[:4]}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
     return fallback_ymd
 # === [PART 5A/9] END ===
-
-
 
 
 
