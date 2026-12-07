@@ -5,9 +5,9 @@
 # 一、程式碼分段與防截斷規範
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
-#    （如 PART 4A/4B/4C/9、PART 5A/5A2/5A3/5A4/5B/5C/5D/9、PART 6A/6B/6C/9、PART 7A/7B/7C/7D/9、PART 8A/8B/9），
-#    每段加上清晰起止標記（# === [PART X/9] START/END ===）與一行中文功能備註。如需繼續往下拆則順排
-#    英文字母（A, B, C, D...），中間插入才用數字（如 5A2、5A3、5A4）。
+#    （如 PART 4A/4B/4C/9、PART 5A/5A1/5A2/5A3/5A4/5B1/5B2/5C/5D/9、PART 6A/6B/6C/9、
+#    PART 7A/7B/7C/7D/9、PART 8A/8B/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
+#    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字（如 5A1、5B1）。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
 # 4. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
@@ -17,10 +17,11 @@
 #    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標）、
 #                                    新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與 Chat/Project 聯網問答
 #                                    （去八股開場白、禁用 ### 與 *** 繁雜符號）。
-#    - PART 5A/5A2/5A3/5A4/5B/5C/5D/9：Record 庫存餘數與單位記憶計算（5欄）、入表自動回報#列號、零AI消耗快速查詢
-#                                    （Diet/Body/Expense/Skin/Inventory）、近30日明細問答、to-do 4欄讀寫、
-#                                    #列號區間查詢（如 intake #100-#110）與已入表修改/刪除、餐飲vs食材分流、
-#                                    漏填付款方式追問、1.2.3.編號預覽與指定編號修改。
+#    - PART 5A/5A1/5A2/5A3/5A4/9   ：Record 庫存餘數與單位記憶計算（5欄）、補記指定日期寫入五大分頁並自動回報#列號、
+#                                    零AI消耗快速查詢（Diet/Body/Expense/Skin/Stock）、近30日明細問答、to-do 4欄讀寫、
+#                                    #列號區間查詢（如 intake #100-#110）與已入表修改/刪除。
+#    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、補記過去日期解析（YYYY-MM-DD）、
+#                                    漏填付款方式追問、1.2.3.編號預覽（含補記日期標籤）與指定編號修改。
 #    - PART 6A/6B/6C/9             ：全平台自適應雙主題網頁（HTML_CSS_BASE + HTML_CSS_MODAL_PC + HTML_BODY：
 #                                    全白無Logo啟動、10px俐落小圓角防吃字、手機100%高度貼齊防裁切、電腦白底黑字/
 #                                    手機黑底白字精準切換、頂部上下兩列標籤皆滿版等寬、內嵌無彈窗To-Do視圖、
@@ -46,6 +47,9 @@
 # ------------------------------------------------------------------------------
 # 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
 #    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示編號預覽確認卡片（✅ OK / 🗑️ Del）。
+#    - 補記過去日期支援（PART 5A1 / 5B2 / 5D）：若輸入有寫明過去或指定日期（如「12月4日 冒險樂園 $20 現金」、
+#      「尋日食咗2隻蛋」），自動換算為 YYYY-MM-DD，預覽卡片顯示日期標籤（如 [12-04]），正式入表寫入該指定日期；
+#      若無提及日期則預設今日香港日期。
 #    - 餐飲進食 vs 買食材嚴格區分：
 #      • 出街食飯／即時飲品消費（如「午餐拉麵 $88 八達通」）：同時寫入 intake（營養）及 accounting（開支）。
 #      • 純買食材／超市貨品（如「買乳酪 2盒 $171」或帶 [accounting]）：只進 accounting，絕不塞入 intake。
@@ -53,11 +57,11 @@
 #    - 漏填付款方式自動追問：若 accounting 漏填 payment，系統先暫存預覽並追問付款方式（八達通/Red/TB/Earn more/現金），
 #      用戶直接回覆付款方式即自動補齊並出預覽。
 #    - 編號預覽與指定修改（PENDING_RECORDS）：預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」（自動重算總計）、
-#      「刪 1」或帶「不 / 唔 / no / 改 / 刪」自然語言修改上一張預覽。
+#      「改 1 日期 12月4日」、「刪 1」或帶「不 / 唔 / no / 改 / 刪」自然語言修改上一張預覽。
 #    - 已入表紀錄 #列號 區間查詢與修改/刪除（PART 5A4/9）：
 #      • 正式入表時自動回報寫入的試算表列號（如 `intake #112、accounting #48`）。
 #      • 零 AI 消耗直接調閱：`intake #100-#110`、`accounting #48`、`查紀錄`。
-#      • 精準修改/刪除已入表資料：`改 accounting #48 總計 110`、`刪 intake #105`（透過 GAS update / delete 執行）。
+#      • 精準修改/刪除已入表資料：`改 accounting #48 總計 110`、`改 accounting #59 日期 12月4日`、`刪 intake #105`。
 #    - 零 AI 消耗五大快捷查詢（收納於底部「📊 Stat」可折疊抽屜，點開選完自動收合不佔空間）：
 #      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
 #      • 🩺 Body     ：medical record 最新日期的所有身體測量/驗血指標紀錄。
@@ -103,6 +107,7 @@
 # 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
 # 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
 # ==============================================================================
+
 
 
 
@@ -581,9 +586,8 @@ def handle_consultant_mode(sh, text, imgs, proj, ts_str):
 
 
 
-
 # === [PART 5A/9] START ===
-# 【功能備註】Record 庫存查詢與五大分頁寫入引擎（A段：Inventory 5欄與正式寫入Google Sheets並自動回報#列號）
+# 【功能備註】Record 庫存查詢、日期解析輔助與行列編號格式化（A段）
 PENDING_RECORDS = {}
 
 def get_inventory_info(sh):
@@ -625,6 +629,21 @@ def _fmt_row_tag(sheet_name, start_r, count):
     end_r = start_r + count - 1
     return f"{sheet_name} #{start_r}" if count == 1 else f"{sheet_name} #{start_r}-#{end_r}"
 
+def _resolve_rec_date(item_dict, fallback_ymd):
+    raw = str((item_dict or {}).get("date", "")).strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", raw):
+        return raw
+    m = re.match(r"^(\d{1,2})[-/](\d{1,2})$", raw)
+    if m:
+        return f"{fallback_ymd[:4]}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    return fallback_ymd
+# === [PART 5A/9] END ===
+
+
+
+
+# === [PART 5A1/9] START ===
+# 【功能備註】五大分頁正式寫入Google Sheets引擎（支援補記指定日期並自動回報#列號）
 def commit_pending_to_sheets(sh, data, hk_now):
     preload_map = [
         ("intake", "intake"), ("accounting", "accounting"),
@@ -641,6 +660,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
         ws = get_ws_ci(sh, "intake") or sh.add_worksheet(title="intake", rows=1000, cols=7)
         start_r = len(ws.get_all_values()) + 1
         for it in intakes:
+            d_use = _resolve_rec_date(it, date_str)
             p_val = safe_float(it.get("protein", 0))
             fe_val = safe_float(it.get("iron", 0))
             kcal_val = safe_float(it.get("kcal", 0))
@@ -648,7 +668,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
             if not portion and safe_float(it.get("water", 0)) > 0:
                 portion = f"{safe_float(it.get('water', 0)):g}ml"
             ws.append_row([
-                date_str, time_str, it.get("item", ""), portion,
+                d_use, time_str, it.get("item", ""), portion,
                 f"{p_val:g}g", f"{fe_val:g}mg", f"{kcal_val:g}kcal"
             ], value_input_option="USER_ENTERED")
         saved_notes.append(_fmt_row_tag("intake", start_r, len(intakes)))
@@ -658,6 +678,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
         ws = get_ws_ci(sh, "accounting") or sh.add_worksheet(title="accounting", rows=1000, cols=7)
         start_r = len(ws.get_all_values()) + 1
         for ex in expenses:
+            d_use = _resolve_rec_date(ex, date_str)
             qty = safe_float(ex.get("qty", 1), 1.0)
             if qty <= 0:
                 qty = 1.0
@@ -668,7 +689,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
             elif unit_p <= 0 and tot_p > 0:
                 unit_p = round(tot_p / qty, 2)
             ws.append_row([
-                date_str, ex.get("category", "其他"), ex.get("item", ""),
+                d_use, ex.get("category", "其他"), ex.get("item", ""),
                 qty, unit_p, tot_p, ex.get("payment", "")
             ], value_input_option="USER_ENTERED")
         saved_notes.append(_fmt_row_tag("accounting", start_r, len(expenses)))
@@ -678,8 +699,9 @@ def commit_pending_to_sheets(sh, data, hk_now):
         ws = get_ws_ci(sh, "medical record") or sh.add_worksheet(title="medical record", rows=1000, cols=4)
         start_r = len(ws.get_all_values()) + 1
         for m in meds:
+            d_use = _resolve_rec_date(m, date_str)
             ws.append_row([
-                date_str, m.get("category", "Body Measurement"),
+                d_use, m.get("category", "Body Measurement"),
                 m.get("item", ""), str(m.get("value", "")).strip()
             ], value_input_option="USER_ENTERED")
         saved_notes.append(_fmt_row_tag("medical record", start_r, len(meds)))
@@ -689,9 +711,10 @@ def commit_pending_to_sheets(sh, data, hk_now):
         ws = get_ws_ci(sh, "skin care") or sh.add_worksheet(title="skin care", rows=1000, cols=5)
         start_r = len(ws.get_all_values()) + 1
         for sc in skincares:
+            d_use = _resolve_rec_date(sc, date_str)
             period = str(sc.get("period", "")).strip() or default_period
             ws.append_row([
-                date_str, period, str(sc.get("products", "")).strip(),
+                d_use, period, str(sc.get("products", "")).strip(),
                 str(sc.get("device_mode", "")).strip(), str(sc.get("condition", "")).strip()
             ], value_input_option="USER_ENTERED")
         saved_notes.append(_fmt_row_tag("skin care", start_r, len(skincares)))
@@ -709,6 +732,7 @@ def commit_pending_to_sheets(sh, data, hk_now):
         cur_bal, cur_units = get_inventory_info(sh)
         added_cnt = 0
         for mv in inv_moves:
+            d_use = _resolve_rec_date(mv, date_str)
             item_name = str(mv.get("item", "")).strip()
             delta = safe_float(mv.get("delta", 0))
             if not item_name or delta == 0:
@@ -718,13 +742,14 @@ def commit_pending_to_sheets(sh, data, hk_now):
                 cur_units[item_name] = u
             new_rem = round(cur_bal.get(item_name, 0.0) + delta, 2)
             cur_bal[item_name] = new_rem
-            ws.append_row([date_str, item_name, delta, u, new_rem], value_input_option="USER_ENTERED")
+            ws.append_row([d_use, item_name, delta, u, new_rem], value_input_option="USER_ENTERED")
             added_cnt += 1
         if added_cnt > 0:
             saved_notes.append(_fmt_row_tag("Inventory", start_r, added_cnt))
 
     return "、".join(saved_notes) if saved_notes else "0 筆有效資料"
-# === [PART 5A/9] END ===
+# === [PART 5A1/9] END ===
+
 
 
 
@@ -1013,13 +1038,12 @@ def handle_row_edit_or_delete(sh, clean_txt):
 
 
 
-
-
-# === [PART 5B/9] START ===
-# 【功能備註】Record 路由分流與五大分頁解析引擎（B段：#列號區間查詢與修改刪除、追問付款方式、餐飲vs食材分流、編號預覽修改）
+# === [PART 5B1/9] START ===
+# 【功能備註】Record 路由分流、快捷查詢攔截與待確認預覽修改上下文（B1段）
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
+    today_ymd = hk_now.strftime("%Y-%m-%d")
     clean_txt = (text or "").strip()
     proj = proj or {"id": "record", "name": "📝 Record", "mode": "record", "persona": ""}
     mode = proj.get("mode", "record")
@@ -1078,21 +1102,31 @@ def process_message(user_id, text, imgs, proj):
         prev_ctx += (
             "【強制修改/補全指令】：用戶正在修改上述待確認預覽，或補充漏填的付款方式（payment）：\n"
             "1. 預覽編號順序為：先依序排列 intake 項目，接著排列 accounting 項目，再依序 medical、skincare、inventory。\n"
-            "2. 若用戶指定編號（如「改 2 單價 53.1」或「刪 1」），精準修改或刪除該編號對應項目，完整保留其餘項目。\n"
+            "2. 若用戶指定編號（如「改 2 單價 53.1」或「改 1 日期 12月4日」或「刪 1」），精準修改或刪除該編號對應項目，完整保留其餘項目。\n"
             "3. 若用戶補充付款方式（如「八達通」、「Red」、「Earn more」、「現金」），填入 accounting 空白的 payment 欄位。\n"
             "4. 若修改 accounting 的「單價（unit_price）」或「數量（qty）」，自動重算 total = qty * unit_price；若改 total 則重算 unit_price = total / qty。\n"
         )
+# === [PART 5B1/9] END ===
 
+
+
+
+
+
+# === [PART 5B2/9] START ===
+# 【功能備註】五大分頁結構化解析Prompt（支援提取自訂補記日期 YYYY-MM-DD）（B2段）
     prompt = (
+        f"目前香港今日日期：{today_ymd}（{hk_now.strftime('%A')}）。\n"
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
         "{\n"
-        '  "intake": [{"item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml/1份", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
-        '  "accounting": [{"category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
-        '  "medical": [{"category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
-        '  "skincare": [{"period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
-        '  "inventory": [{"item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
+        '  "intake": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "item": "食物/飲品/補充品名", "portion": "份量如200g/2粒/500ml/1份", "protein": 蛋白質克數數字, "iron": 鐵質毫克數字, "water": 水量毫升數字, "kcal": 卡路里數字}],\n'
+        '  "accounting": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "category": "食/衣/住/行/娛樂/醫療/其他", "item": "消費項目", "qty": 數量數字(預設1), "unit_price": 單價數字, "total": 總金額數字, "payment": "付款方式如八達通/Red/TB/Earn more/現金(無提及則留空字串)"}],\n'
+        '  "medical": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "category": "Body Measurement/Vital Signs/Lab Result", "item": "指標名稱如體重/心率/BMI/血壓/體脂率", "value": "帶單位數值如56.3kg或90次/分或22.6"}],\n'
+        '  "skincare": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "period": "早或晚(無提及則留空字串)", "products": "使用的護膚品/面膜名稱(無則留空字串)", "device_mode": "使用的美容儀及模式(無則留空字串)", "condition": "皮膚狀況重點摘要(例如雙頰微紅、T字位略油、毛孔粗大、乾燥脫皮、暗粒等；無則留空字串)"}],\n'
+        '  "inventory": [{"date": "YYYY-MM-DD(無提及日期則留空字串)", "item": "物品名稱", "delta": 變動總數量數字, "unit": "最小使用單位如粒/片/支/包/罐/個(無提及則留空字串)"}]\n'
         "}\n"
         "【嚴格規則】\n"
+        "0. 日期解析規則（極重要！）：若用戶有寫明過去或指定日期（如「12月4日」、「12/04」、「尋日」、「昨日」、「前日」），請對照今日日期（" + today_ymd + "）換算並填入 \"date\": \"YYYY-MM-DD\"（例如 12月4日 填 \"2026-12-04\"）；若無提及任何日期，\"date\" 必須留空字串 \"\"。\n"
         "1. 餐飲進食 vs 買食材超市購物區分規則（極重要！）：\n"
         "   - 情況 A（出街食飯／即時飲食消費，如「午餐拉麵 $88」、「晚餐譚仔 $55 八達通」、「飲咖啡 $38」）：代表既食咗又使咗錢，必須**同時放入 intake（估算營養）及 accounting（記帳）**！\n"
         "   - 情況 B（純買食材／超市貨品／未食用的食品採購，如「買乳酪 2盒 $171」、「超市買牛奶/生果/急凍藍莓」或帶 [accounting] 標記）：**只記在 accounting，intake 必須為 []**！\n"
@@ -1105,9 +1139,7 @@ def process_message(user_id, text, imgs, proj):
         "7. 若無該類別紀錄，回傳空陣列 []。"
         f"{prev_ctx}"
     )
-# === [PART 5B/9] END ===
-
-
+# === [PART 5B2/9] END ===
 
 
 
@@ -1144,13 +1176,18 @@ def process_message(user_id, text, imgs, proj):
 
 
 # === [PART 5D/9] START ===
-# 【功能備註】五大分頁編號預覽卡片生成與漏填付款方式追問（直接回傳編號預覽清單）
+# 【功能備註】五大分頁編號預覽卡片生成（含補記日期標籤顯示）與漏填付款方式追問
     PENDING_RECORDS[user_id] = parsed
+    today_ymd = hk_now.strftime("%Y-%m-%d")
+    def _d_tag(obj):
+        d = _resolve_rec_date(obj, today_ymd)
+        return f" [{d[5:]}]" if d != today_ymd else ""
+
     item_lines = []
     idx = 1
     for it in parsed.get("intake") or []:
         p_txt = f" ({it.get('portion')})" if it.get("portion") else ""
-        item_lines.append(f"{idx}. 🍽️ [intake] {it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
+        item_lines.append(f"{idx}. 🍽️ [intake]{_d_tag(it)} {it.get('item')}{p_txt}（蛋白 {safe_float(it.get('protein')):g}g / 鐵 {safe_float(it.get('iron')):g}mg / 水 {safe_float(it.get('water')):g}ml / {safe_float(it.get('kcal')):g}kcal）")
         idx += 1
     for ex in parsed.get("accounting") or []:
         qty = safe_float(ex.get("qty", 1), 1.0)
@@ -1158,17 +1195,17 @@ def process_message(user_id, text, imgs, proj):
         tot = safe_float(ex.get("total", 0)) or round(qty * up, 2)
         pay_val = str(ex.get("payment", "")).strip()
         pay = f" [{pay_val}]" if pay_val else " [⚠️未填付款方式]"
-        item_lines.append(f"{idx}. 💸 [accounting] [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
+        item_lines.append(f"{idx}. 💸 [accounting]{_d_tag(ex)} [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
         idx += 1
     for m in parsed.get("medical") or []:
-        item_lines.append(f"{idx}. 🩺 [medical record] [{m.get('category')}] {m.get('item')} — {m.get('value')}")
+        item_lines.append(f"{idx}. 🩺 [medical record]{_d_tag(m)} [{m.get('category')}] {m.get('item')} — {m.get('value')}")
         idx += 1
     for sc in parsed.get("skincare") or []:
         per = sc.get("period") or ("晚" if hk_now.hour >= 17 else "早")
         prod = sc.get("products") or "（純膚況紀錄）"
         dev = f" | 儀器：{sc.get('device_mode')}" if sc.get("device_mode") else ""
         cond = f" | 膚況：{sc.get('condition')}" if sc.get("condition") else ""
-        item_lines.append(f"{idx}. ✨ [skin care]（{per}）{prod}{dev}{cond}")
+        item_lines.append(f"{idx}. ✨ [skin care]{_d_tag(sc)}（{per}）{prod}{dev}{cond}")
         idx += 1
     if parsed.get("inventory"):
         cur_bal, cur_units = get_inventory_info(sh)
@@ -1179,14 +1216,15 @@ def process_message(user_id, text, imgs, proj):
                 u = str(mv.get("unit", "")).strip() or cur_units.get(iname, "")
                 after = round(cur_bal.get(iname, 0.0) + d, 2)
                 sign = "+" if d > 0 else ""
-                item_lines.append(f"{idx}. 📦 [Inventory] {iname}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
+                item_lines.append(f"{idx}. 📦 [Inventory]{_d_tag(mv)} {iname}（{sign}{d:g}{u} → 預計剩餘 {after:g}{u}）")
                 idx += 1
 
     missing_pay = any(not str(ex.get("payment", "")).strip() for ex in (parsed.get("accounting") or []))
     if missing_pay:
         return "⚠️ 請補充 **付款方式（payment method）**（如八達通 / Red / TB / Earn more / 現金）：\n" + "\n".join(item_lines)
-    return "📋 預覽確認（按「✅ Confirm」入表，或輸入編號修改如 `改 1 單價 50`）：\n" + "\n".join(item_lines)
+    return "📋 預覽確認（按「✅ OK」入表，或輸入編號修改如 `改 1 單價 50`）：\n" + "\n".join(item_lines)
 # === [PART 5D/9] END ===
+
 
 
 
