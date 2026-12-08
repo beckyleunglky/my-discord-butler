@@ -13,14 +13,15 @@
 # 4. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
 #    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 20秒 TTL 快取）。
 #    - PART 2A & 2B/9              ：零硬編碼動態模型抓取（過濾 image/preview/exp 等非文字模型）與智慧呼叫引擎
-#                                    （含 503/429 雙輪退避重試與全備用模型自動輪詢）。
+#                                    （Gemini 省額度單輪呼叫 ＋ Groq 免費 API 動態模型無縫接力備援，消除 429/503）。
 #    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作（非同步背景線程寫入）。
 #    - PART 4A/4B/4C/9             ：Daily Analysis（獨立導入 timedelta、ISO UTC+8 日期轉換、體重/驗血動態目標
 #                                    _calc_smart_targets）、新版 SDK 圖片封裝器（_b64_to_part）、To Txt 極速 OCR 與
 #                                    Chat/Project 聯網問答（去八股開場白、禁用 ### 與 *** 繁雜符號）。
 #    - PART 5A/5A1/5A2/5A3/5A4/9   ：Record 庫存 6 欄（含牌子）分牌子餘數計算與雙層統計（[總計：XX]）、補記指定日期
 #                                    寫入五大分頁並自動回報#列號、零AI消耗快速查詢（Diet/Body/Expense/Skin/Stock）、
-#                                    to-do 4欄讀寫、#列號區間查詢（如 intake #100-#110）與已入表修改/刪除。
+#                                    to-do 4欄讀寫、#列號區間查詢（如 intake #100-#110）、關鍵字搜尋（查/找 分頁
+#                                    關鍵字，最近30條）與已入表修改/刪除。
 #    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、補記過去日期解析（YYYY-MM-DD）、Inventory 分離
 #                                    品項與牌子提取、指定日期 Python 零誤差營養統計＋動態應該攝取量目標對照、
 #                                    漏填付款方式追問、1.2.3.編號預覽（含補記日期與牌子標籤）與修改。
@@ -37,9 +38,10 @@
 #
 # 二、AI 模型與多模態效能紀律
 # ------------------------------------------------------------------------------
-# 1. 零硬編碼模型版本：必須保留 client.models.list() 動態過濾預覽、實驗、生圖及語音模型
+# 1. 零硬編碼模型版本與雙引擎接力：保留 client.models.list() 動態過濾預覽、實驗、生圖及語音模型
 #    （image/imagen/veo/tts/audio/live/customtools/preview/exp），優先選用最多 4 個正式版
-#    Flash-Lite / Flash 對話模型，配置 503/429 雙輪退避重試與自動降級輪詢，絕不寫死模型版本號。
+#    Flash-Lite / Flash 對話模型並採用省額度單輪輪詢；當 Gemini 遇到 429 免費額度上限或 503 塞車時，
+#    自動無縫切換至 Groq 免費 API（動態抓取可用文字與視覺模型），絕不寫死模型版本號。
 # 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片必須統一經由 _b64_to_part() 封裝為
 #    types.Part.from_bytes(data=..., mime_type="image/jpeg")，嚴禁直接傳入原始字典。
 # 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取（寫入自動失效）
@@ -60,9 +62,11 @@
 #      用戶直接回覆付款方式即自動補齊並出預覽。
 #    - 編號預覽與指定修改（PENDING_RECORDS）：預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」（自動重算總計）、
 #      「改 1 日期 12月4日」、「刪 1」或帶「不 / 唔 / no / 改 / 刪」自然語言修改上一張預覽。
-#    - 已入表紀錄 #列號 區間查詢與修改/刪除（PART 5A4/9）：
+#    - 已入表紀錄 #列號 區間查詢、關鍵字搜尋與修改/刪除（PART 5A4/9，零 AI 消耗）：
 #      • 正式入表時自動回報寫入的試算表列號（如 `intake #112、accounting #48`）。
-#      • 零 AI 消耗直接調閱：`intake #100-#110`、`accounting #48`、`查紀錄`。
+#      • #列號區間調閱：`intake #100-#110`、`accounting #48`、`查紀錄`。
+#      • 關鍵字搜尋最近 30 條：`查 accounting 八達通`、`找 accounting 巴士`、`查 intake 雞扒`、`查 乳酪`
+#        （支援「查」或「找」，指定分頁或跨全部分頁搜尋，accounting 自動統計合計金額）。
 #      • 精準修改/刪除已入表資料：`改 accounting #48 總計 110`、`改 accounting #59 日期 12月4日`、`刪 intake #105`。
 #    - 零 AI 消耗五大快捷查詢（收納於底部「📊 Stat」可折疊抽屜，點開選完自動收合不佔空間）：
 #      • 🥗 Diet     ：今日四行營養攝取進度與動態目標缺口（ISO UTC+8 轉換 + 體重/血紅素動態調整）。
@@ -110,10 +114,15 @@
 # ------------------------------------------------------------------------------
 # 1. 託管平台：Render Web Service（Python 3，啟動指令 python main.py，監聽 PORT 預設 10000，綁定 0.0.0.0）。
 #    依賴套件（requirements.txt）：flask, google-genai, requests, pytz, python-dotenv。
-# 2. 必填環境變數：GEMINI_API_KEY、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_PROTEIN / IRON / WATER / KCAL。
+# 2. 必填環境變數：GEMINI_API_KEY、GROQ_API_KEY（自動接力備援）、GAS_WEBAPP_URL、APP_PIN（預設 1110）、
+#    TARGET_PROTEIN / IRON / WATER / KCAL。
 # 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
 # 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
 # ==============================================================================
+
+
+
+
 
 
 
@@ -293,6 +302,8 @@ def get_daily_targets(sh):
 
 
 
+
+
 # === [PART 2A/9] START ===
 # 【功能備註】實時查詢可用模型清單（A段：動態過濾image/preview/exp生圖及實驗模型、優先正式版Flash對話模型）
 _CACHED_MODELS = []
@@ -334,41 +345,98 @@ def get_model_candidates():
 
 
 
+
+
+
 # === [PART 2B/9] START ===
-# 【功能備註】智慧模型呼叫引擎（B段：503/429雙輪退避重試、自動降級切換備用模型、支援JSON輸出與聯網搜尋）
+# 【功能備註】智慧模型呼叫引擎（B段：Gemini省額度單輪呼叫 ＋ Groq免費API動態模型無縫接力備援）
+def _call_groq_fallback(parts, json_mode=False):
+    g_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not g_key:
+        return None
+    base_url = "https://" + "https://groq.com"
+    headers = {"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"}
+    text_chunks, img_b64_list = [], []
+    for p in parts:
+        if isinstance(p, str):
+            text_chunks.append(p)
+        elif hasattr(p, "inline_data") and getattr(p.inline_data, "data", None):
+            img_b64_list.append(base64.b64encode(p.inline_data.data).decode("ascii"))
+    prompt_txt = "\n".join(text_chunks).strip()
+    if not prompt_txt:
+        return None
+
+    cands = []
+    try:
+        mr = requests.get(f"{base_url}/models", headers=headers, timeout=8)
+        if mr.status_code == 200:
+            ids = [m.get("id", "") for m in (mr.json().get("data") or []) if m.get("id")]
+            if img_b64_list:
+                cands = [x for x in ids if any(k in x.lower() for k in ("vision", "scout", "maverick")) and "guard" not in x.lower()]
+            else:
+                cands = [x for x in ids if not any(k in x.lower() for k in ("whisper", "tts", "guard", "prompt-guard", "orpheus", "compound"))]
+                cands.sort(key=lambda x: (0 if "70b" in x.lower() else (1 if "8b" in x.lower() else 2), x))
+    except Exception:
+        pass
+    if not cands:
+        cands = ["meta-llama/llama-4-scout-17b-16e-instruct"] if img_b64_list else ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+
+    if img_b64_list:
+        content_arr = [{"type": "text", "text": prompt_txt}]
+        for b64_s in img_b64_list[:3]:
+            content_arr.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_s}"}})
+        msgs = [{"role": "user", "content": content_arr}]
+    else:
+        msgs = [{"role": "user", "content": prompt_txt}]
+
+    for m_id in cands[:3]:
+        try:
+            body = {"model": m_id, "messages": msgs, "temperature": 0.2}
+            if json_mode:
+                body["response_format"] = {"type": "json_object"}
+            res = requests.post(f"{base_url}/chat/completions", headers=headers, json=body, timeout=25)
+            if res.status_code == 200:
+                ans = (res.json().get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+                if ans:
+                    return ans
+        except Exception:
+            continue
+    return None
+
 def call_gemini_smart(parts, use_search=False, json_mode=False):
     client = _get_client()
     last_err = None
-    candidates = get_model_candidates()
-    for round_idx in range(2):
-        for m_name in candidates:
-            try:
-                kw = {}
-                if json_mode:
-                    kw["response_mime_type"] = "application/json"
-                if use_search and not json_mode:
-                    kw["tools"] = [{"_".join(["google", "search"]): {}}]
-                cfg = types.GenerateContentConfig(**kw) if kw else None
-                resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
-                if resp and resp.text:
-                    return resp.text
-            except Exception as e:
-                last_err = e
-                err_s = str(e)
-                if use_search and not json_mode and "503" not in err_s and "429" not in err_s:
-                    try:
-                        resp2 = client.models.generate_content(model=m_name, contents=parts)
-                        if resp2 and resp2.text:
-                            return resp2.text
-                    except Exception as e2:
-                        last_err = e2
-                if "503" in err_s or "429" in err_s:
-                    time.sleep(0.6)
-                continue
-        if round_idx == 0:
-            time.sleep(1.5)
+    for m_name in get_model_candidates():
+        try:
+            kw = {}
+            if json_mode:
+                kw["response_mime_type"] = "application/json"
+            if use_search and not json_mode:
+                kw["tools"] = [{"_".join(["google", "search"]): {}}]
+            cfg = types.GenerateContentConfig(**kw) if kw else None
+            resp = client.models.generate_content(model=m_name, contents=parts, config=cfg)
+            if resp and resp.text:
+                return resp.text
+        except Exception as e:
+            last_err = e
+            err_s = str(e)
+            if use_search and not json_mode and "503" not in err_s and "429" not in err_s:
+                try:
+                    resp2 = client.models.generate_content(model=m_name, contents=parts)
+                    if resp2 and resp2.text:
+                        return resp2.text
+                except Exception as e2:
+                    last_err = e2
+            continue
+
+    groq_ans = _call_groq_fallback(parts, json_mode=json_mode)
+    if groq_ans:
+        return groq_ans
     raise RuntimeError(f"呼叫失敗：{last_err}")
 # === [PART 2B/9] END ===
+
+
+
 
 
 
