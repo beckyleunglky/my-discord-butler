@@ -6,7 +6,7 @@
 # ------------------------------------------------------------------------------
 # 1. 長度控制：每次修改或輸出程式碼前必須檢查行數，凡超過 30-50 行必須按功能拆分為多段
 #    （如 PART 4A/4B/4C/9、PART 5A/5A1/5A2/5A3/5A4/5B1/5B2/5C/5D/9、PART 6A/6B/6C/9、
-#    PART 7A/7B/7C/7D/9、PART 8A/8B/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
+#    PART 7A/7B/7C/7D/7E/9、PART 8A/8B/9），每段加上清晰起止標記（# === [PART X/9] START/END ===）
 #    與一行中文功能備註。如需繼續往下拆則順排英文字母（A, B, C, D...），中間插入才用數字（如 5A1、5B1）。
 # 2. 完整輸出原則：每次修改任何分段，必須輸出該分段的 100% 完整獨立逐行版本供直接覆蓋，絕不省略行數。
 # 3. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
@@ -20,8 +20,9 @@
 #                                    Chat/Project 聯網問答（去八股開場白、禁用 ### 與 *** 繁雜符號）。
 #    - PART 5A/5A1/5A2/5A3/5A4/9   ：Record 庫存 6 欄（含牌子）分牌子餘數計算與雙層統計（[總計：XX]）、補記指定日期
 #                                    寫入五大分頁並自動回報#列號、零AI消耗快速查詢（Diet/Body/Expense/Skin/Stock）、
-#                                    to-do 4欄讀寫、#列號區間查詢（如 intake #100-#110）、關鍵字搜尋（查/找 分頁
-#                                    關鍵字，最近30條）與已入表修改/刪除。
+#                                    to-do 4欄讀寫與三層智慧排序（當日置頂→無日期→未來日期→已完成沉底）、
+#                                    #列號區間查詢（如 intake #100-#110）、關鍵字搜尋（查/找 分頁 關鍵字，最近30條）
+#                                    與已入表修改/刪除。
 #    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、補記過去日期解析（YYYY-MM-DD）、Inventory 分離
 #                                    品項與牌子提取、指定日期 Python 零誤差營養統計＋動態應該攝取量目標對照、
 #                                    漏填付款方式追問、1.2.3.編號預覽（含補記日期與牌子標籤）與修改。
@@ -29,9 +30,10 @@
 #                                    全白無Logo啟動、10px俐落小圓角防吃字、手機100%高度貼齊防裁切、電腦白底黑字/
 #                                    手機黑底白字精準切換、頂部上下兩列標籤皆滿版等寬、內嵌無彈窗To-Do視圖、
 #                                    全屏Fit-to-Screen +Project頁面、可折疊Stat查詢抽屜）。
-#    - PART 7A/7B/7C/7D/9          ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
+#    - PART 7A/7B/7C/7D/7E/9       ：前端單一完整閉合 <script> 引擎（HTML_JS_1，含跳秒計時、點擊氣泡靜音複製、
 #                                    Record 本地最後 10 條對話記憶、頂列精簡四掣無彈窗切換、可折疊 📊 Stat 抽屜、
-#                                    精簡按鈕字眼 📊 Stat / 📋 Copy / ✅ OK / 🗑️ Del、To-Do 編輯與雙向勾選）。
+#                                    精簡按鈕字眼 📊 Stat / 📋 Copy / ✅ OK / 🗑️ Del、To-Do 拖曳手柄 ⠿ 上下拉推
+#                                    調整次序、自訂排序記憶、編輯與雙向勾選）。
 #    - PART 8A & 8B/9              ：PNG 圖示生成（/icon.png 五角星與 /blank.png 純白啟動底圖）、可 Install App 的
 #                                    純白 PWA Manifest、PIN 驗證、首頁與 To-Do 讀寫/修改/勾選 API 路由。
 #    - PART 9/9                    ：雲端專案管理路由（新建/改名/刪除）、/api/chat 對話主路由與伺服器啟動入口。
@@ -87,9 +89,12 @@
 #    - 欄位：[執行時間(YYYY-MM-DD HH:MM 或空字串), 事項內容, 狀態(todo/done/deleted), 建立時間]
 #    - 無彈窗內嵌分頁視圖（#todoView）：點擊頂列「📌 To-Do」直接在主畫面切換顯示，不彈窗遮擋；
 #      標題動態顯示「📌 To-Do YYYY-M-D」，內建「To do...」輸入框與「➕ 新增」掣。
+#    - 三層智慧分組排序 ＋ 手動上下拉推調整次序（PART 5A3 & 7D）：
+#      • 預設三層分組排序：第 1 組當日（及已過期）置頂（暖焦糖高亮）→ 第 2 組無日期居中 → 第 3 組有排有日期
+#        的未來事項按日期由近至遠排列 → 已完成（done）沉底。
+#      • 每條左側配置拖曳手柄「⠿」，支援手機手指觸控與電腦滑鼠按住上下拉推調位，並透過 localStorage 自動記憶次序。
 #    - 無日期無限期支援：若輸入沒有提及任何日期、星期或時間（如「Undi」、「買洗頭水」），due 留空且不強加日期，
-#      直接原汁原味顯示文字；若有提及日期／星期，則嚴格對照未來 7 日精準日曆格式化為「XX號 星期幾 事項」
-#      （前端以固定 96px 等寬欄位垂直對齊，今日未完成事項套用暖焦糖高亮）。
+#      直接原汁原味顯示文字；若有提及日期／星期，則嚴格對照未來 7 日精準日曆格式化為「XX號 星期幾 事項」。
 #    - 修改與永久狀態保存：每條右側配置「✏️」修改按鈕（/api/todo_edit 標記舊項 deleted 並寫入新項）；
 #      每次 Tick / Untick 透過 append 追加最新狀態列，免改 GAS 即可跨重整永久保存；上限最多 30 條。
 # 3. 🖼️ To Txt（ocr）模式：
@@ -119,7 +124,6 @@
 # 3. GAS 接口協議（Asia/Hong_Kong 時區）：doGet(e) 讀取、doPost(e) 支援 append / update / delete 三種動作。
 # 4. Google Sheets 分頁標準：intake、accounting、medical record、skin care、Inventory、to-do、chat_logs、targets。
 # ==============================================================================
-
 
 
 
@@ -978,8 +982,10 @@ def get_recent_30d_records(sh, hk_now):
 
 
 
+
+
 # === [PART 5A3/9] START ===
-# 【功能備註】Genie TO-DO 4欄讀寫、無日期無限期支援、修改刪除狀態合併與上限30條排序引擎
+# 【功能備註】Genie TO-DO 4欄讀寫、三層排序（當日置頂→無日期→未來日期→已完成沉底）與上限30條引擎
 def _norm_todo_dt(val):
     s = str(val or "").strip()
     if not s:
@@ -998,7 +1004,8 @@ def _norm_todo_dt(val):
 def get_genie_todos(sh):
     ws = get_ws_ci(sh, "to-do")
     if not ws:
-        return []
+        return list()
+    hk_today = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
     latest_map = {}
     for idx, r in enumerate(ws.get_all_values(), start=1):
         if not isinstance(r, list) or len(r) < 2:
@@ -1011,10 +1018,20 @@ def get_genie_todos(sh):
         created_s = col_val(r, 3)
         key = f"{dt_s}|{task_txt}"
         latest_map[key] = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
+
+    def _todo_sort_key(x):
+        d = x["due"]
+        if not d:
+            return (1, "", x["row_index"])
+        d_day = d[:10]
+        if d_day <= hk_today:
+            return (0, d, x["row_index"])
+        return (2, d, x["row_index"])
+
     valid_items = [v for v in latest_map.values() if v["status"] != "deleted"]
     active = [v for v in valid_items if v["status"] != "done"]
     done_list = [v for v in valid_items if v["status"] == "done"]
-    active.sort(key=lambda x: (x["due"] if x["due"] else "9999-12-31 23:59", x["row_index"]))
+    active.sort(key=_todo_sort_key)
     return (active + done_list[-6:])[:30]
 
 def append_genie_todos(sh, rows):
@@ -1025,6 +1042,10 @@ def append_genie_todos(sh, rows):
     for r in rows:
         ws.append_row(r, value_input_option="USER_ENTERED")
 # === [PART 5A3/9] END ===
+
+
+
+
 
 
 
@@ -2058,18 +2079,67 @@ function copyLastBotMsg(btn){
 
 
 
+
 # === [PART 7D/9] START ===
-# 【功能備註】前端核心引擎（D段：內嵌To-Do分頁動態日期標題、無日期純文字顯示、修改按鈕與雙向Tick/Untick切換）
-HTML_JS_1D = """
+# 【功能備註】前端核心引擎（D1段：To-Do自訂排序記憶、手機觸控＋電腦滑鼠上下拉推手柄⠿與清單渲染）
+HTML_JS_1D1 = """
 function splitTodoDisplay(raw){
-  let s = String(raw || "").trim().replace(/^(\d)號/, "0$1號");
-  let m = s.match(/^(\d{2}號\s*星期[一二三四五六日天])\s*(.*)$/);
-  if(m) return {prefix: m[1].replace(/\s+/g, " "), title: m[2] || ""};
+  let s = String(raw || "").trim().replace(/^(\\d)號/, "0$1號");
+  let m = s.match(/^(\\d{2}號\\s*星期[一二三四五六日天])\\s*(.*)$/);
+  if(m) return {prefix: m[1].replace(/\\s+/g, " "), title: m[2] || ""};
   return {prefix: "", title: s};
+}
+function _tdKey(it){ return (it.due || "") + "|" + (it.task || ""); }
+function applySavedTodoOrder(list){
+  let ord = [];
+  try { ord = JSON.parse(localStorage.getItem("butler_todo_order") || "[]"); } catch(e) { ord = []; }
+  if(!Array.isArray(ord) || !ord.length) return list;
+  let active = list.filter(x => x.status !== "done");
+  let done = list.filter(x => x.status === "done");
+  active.sort((a, b) => {
+    let ia = ord.indexOf(_tdKey(a)), ib = ord.indexOf(_tdKey(b));
+    if(ia === -1 && ib === -1) return 0;
+    if(ia === -1) return 1;
+    if(ib === -1) return -1;
+    return ia - ib;
+  });
+  return active.concat(done);
+}
+function saveTodoDomOrder(){
+  let keys = Array.from(document.querySelectorAll("#todoList .td-item")).map(el => el.dataset.key).filter(Boolean);
+  try { localStorage.setItem("butler_todo_order", JSON.stringify(keys)); } catch(e) {}
+}
+function bindTodoDrag(box, row, handle){
+  let dragging = false, startY = 0;
+  function onMove(clientY){
+    if(!dragging) return;
+    row.style.transform = "translateY(" + (clientY - startY) + "px)";
+    let siblings = Array.from(box.querySelectorAll(".td-item:not(.td-dragging)"));
+    for(let sib of siblings){
+      let rect = sib.getBoundingClientRect();
+      if(clientY < rect.top + rect.height / 2){ box.insertBefore(row, sib); startY = clientY; row.style.transform = "translateY(0)"; return; }
+    }
+    box.appendChild(row); startY = clientY; row.style.transform = "translateY(0)";
+  }
+  function onEnd(){
+    if(!dragging) return;
+    dragging = false; row.classList.remove("td-dragging"); row.style.transform = ""; row.style.zIndex = "";
+    saveTodoDomOrder();
+  }
+  handle.addEventListener("touchstart", e => { e.stopPropagation(); dragging = true; startY = e.touches[0].clientY; row.classList.add("td-dragging"); row.style.zIndex = "20"; }, {passive: true});
+  handle.addEventListener("touchmove", e => { if(dragging){ e.preventDefault(); onMove(e.touches[0].clientY); } }, {passive: false});
+  handle.addEventListener("touchend", onEnd);
+  handle.addEventListener("mousedown", e => {
+    e.stopPropagation(); e.preventDefault(); dragging = true; startY = e.clientY; row.classList.add("td-dragging"); row.style.zIndex = "20";
+    let mm = ev => onMove(ev.clientY);
+    let mu = () => { window.removeEventListener("mousemove", mm); window.removeEventListener("mouseup", mu); onEnd(); };
+    window.addEventListener("mousemove", mm); window.addEventListener("mouseup", mu);
+  });
 }
 function renderTodoItems(list){
   let box = document.getElementById("todoList");
   if(!list.length){ box.innerHTML = "<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>"; return; }
+  list = applySavedTodoOrder(list);
   box.innerHTML = "";
   let now = new Date();
   let tdPref = String(now.getDate()).padStart(2, "0") + "號";
@@ -2080,9 +2150,13 @@ function renderTodoItems(list){
     let isToday = (parts.prefix && parts.prefix.startsWith(tdPref)) || (it.due && String(it.due).startsWith(tdYmd));
     let row = document.createElement("div");
     row.className = "td-item" + (isToday && !isDone ? " today" : "") + (isDone ? " done" : "");
-    row.innerHTML = "<div class='td-chk'>" + (isDone ? "✅" : "⬜") + "</div>" + (parts.prefix ? "<div class='td-prefix'></div>" : "") + "<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
+    row.dataset.key = _tdKey(it);
+    row.innerHTML = "<span class='td-drag' title='按住上下拖曳排序' style='cursor:grab;opacity:.55;padding:2px 4px;font-size:16px;user-select:none;touch-action:none'>⠿</span><div class='td-chk'>" + (isDone ? "✅" : "⬜") + "</div>" + (parts.prefix ? "<div class='td-prefix'></div>" : "") + "<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
     if(parts.prefix) row.querySelector(".td-prefix").innerText = parts.prefix;
     row.querySelector(".td-title").innerText = parts.title;
+    let dragEl = row.querySelector(".td-drag");
+    dragEl.onclick = e => e.stopPropagation();
+    bindTodoDrag(box, row, dragEl);
     let editBtn = row.querySelector(".td-edit");
     editBtn.onclick = async (e) => {
       e.stopPropagation();
@@ -2116,6 +2190,16 @@ function renderTodoItems(list){
     box.appendChild(row);
   });
 }
+"""
+# === [PART 7D/9] END ===
+
+
+
+
+
+# === [PART 7E/9] START ===
+# 【功能備註】前端核心引擎（E段：To-Do雲端載入與新增、啟動loadAll及Script閉合拼裝）
+HTML_JS_1E = """
 async function openTodoModal(){
   let box = document.getElementById("todoList"), hd = document.getElementById("todoHdTitle");
   let now = new Date();
@@ -2152,9 +2236,10 @@ loadAll(false);
 </html>
 """
 
-HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C + HTML_JS_1D
+HTML_JS_1 = HTML_JS_1A + HTML_JS_1B + HTML_JS_1C + HTML_JS_1D1 + HTML_JS_1E
 HTML_APP = HTML_HEAD + HTML_JS_1
-# === [PART 7D/9] END ===
+# === [PART 7E/9] END ===
+
 
 
 
