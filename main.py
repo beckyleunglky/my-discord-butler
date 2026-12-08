@@ -963,7 +963,7 @@ def append_genie_todos(sh, rows):
 
 
 # === [PART 5A4/9] START ===
-# 【功能備註】五大分頁 #列號 區間查詢（如 intake #100-#110）與已入表紀錄精準修改/刪除引擎
+# 【功能備註】五大分頁 #列號 區間查詢、關鍵字搜尋（查/找 分頁 關鍵字，最近30條）與已入表紀錄精準修改/刪除引擎
 SHEET_ALIASES = {
     "intake": "intake", "飲食": "intake",
     "accounting": "accounting", "記帳": "accounting", "開支": "accounting",
@@ -1010,6 +1010,40 @@ def handle_row_range_query(sh, clean_txt):
                     out.append(f"• [{s_title} #{idx}] " + " | ".join(str(x).strip() for x in r if str(x).strip()))
         return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
 
+    m_kw = re.match(r"^(?:查|找)\s*(?:(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s+)?(.+)", clean_txt.strip(), flags=re.I | re.S)
+    if m_kw and not re.match(r"^(?:體脂|體重|身體|消費|護膚)\$", m_kw.group(2).strip()):
+        s_raw = m_kw.group(1) or ""
+        kw_raw = m_kw.group(2).strip()
+        kws = [k.lower() for k in re.split(r"\s+", kw_raw) if k]
+        target_sheets = (_resolve_sheet_name(s_raw),) if s_raw else ("intake", "accounting", "medical record", "skin care", "Inventory")
+        sh.preload(target_sheets)
+        hits = list()
+        acc_sum = 0.0
+        for s_title in target_sheets:
+            ws = get_ws_ci(sh, s_title)
+            if not ws:
+                continue
+            rows = ws.get_all_values()
+            for idx in range(len(rows), 1, -1):
+                r = rows[idx - 1]
+                row_str = " | ".join(str(x).strip() for x in r)
+                if all(k in row_str.lower() for k in kws):
+                    tag = f"#{idx}" if s_raw else f"{s_title} #{idx}"
+                    hits.append(f"• `{tag}` | " + " | ".join(str(x).strip() for x in r if str(x).strip()))
+                    if s_title == "accounting" and len(r) >= 6:
+                        acc_sum += safe_float(r[5])
+                    if len(hits) >= 30:
+                        break
+            if len(hits) >= 30:
+                break
+        scope_lbl = s_raw if s_raw else "全部分頁"
+        if not hits:
+            return f"🔍 在「{scope_lbl}」找不到與「{kw_raw}」相關的紀錄。"
+        header = f"🔍 「{scope_lbl}」搜尋「{kw_raw}」最近 {len(hits)} 條紀錄"
+        if s_raw and _resolve_sheet_name(s_raw) == "accounting":
+            header += f"（合計：\${acc_sum:g}）"
+        return header + "：\n" + "\n".join(hits)
+
     m = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\s*\(\Z\)", low)
     if not m:
         return None
@@ -1026,7 +1060,7 @@ def handle_row_range_query(sh, clean_txt):
     if r1 < 1 or r1 > len(rows):
         return f"⚠️ `{s_title}` 目前共有 {len(rows)} 列，找不到 `#{r1}`。"
     end_idx = min(r2, len(rows))
-    lines = [f"📑 **{s_title} #{r1}" + (f"-#{end_idx}**" if end_idx > r1 else "**") + "："]
+    lines = [f"📑 {s_title} #{r1}" + (f"-#{end_idx}" if end_idx > r1 else "") + "："]
     for idx in range(r1, end_idx + 1):
         row_vals = [str(x).strip() for x in rows[idx - 1]]
         lines.append(f"• `#{idx}` | " + " | ".join(row_vals))
@@ -1052,7 +1086,7 @@ def handle_row_edit_or_delete(sh, clean_txt):
         ok, err = _gas_post_row(s_title, {"action": "delete", "row_index": row_idx})
         if not ok:
             return f"⚠️ 刪除失敗：{err}"
-        return f"🗑️ 已從 **{s_title}** 刪除 `#{row_idx}`（原內容：{' | '.join(old_row)}）！"
+        return f"🗑️ 已從 {s_title} 刪除 `#{row_idx}`（原內容：{' | '.join(old_row)}）！"
 
     if not edit_spec:
         return f"⚠️ 請在 `#{row_idx}` 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 總計 110`"
@@ -1074,11 +1108,10 @@ def handle_row_edit_or_delete(sh, clean_txt):
         ok, err = _gas_post_row(s_title, {"action": "update", "row_index": row_idx, "row": new_row})
         if not ok:
             return f"⚠️ 更新試算表失敗：{err}"
-        return f"✅ 已更新 **{s_title} #{row_idx}**：\n• 原：{' | '.join(old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
+        return f"✅ 已更新 {s_title} #{row_idx}：\n• 原：{' | '.join(old_row)}\n• 新：{' | '.join(str(x) for x in new_row)}"
     except Exception as ex:
         return f"⚠️ 修改失敗：{str(ex)}"
 # === [PART 5A4/9] END ===
-
 
 
 
