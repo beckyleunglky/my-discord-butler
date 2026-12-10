@@ -1001,9 +1001,6 @@ def append_genie_todos(sh, rows):
 
 
 
-
-
-
 # === [PART 5A4/9] START ===
 # 【功能備註】五大分頁 #列號 區間查詢、關鍵字搜尋（查/找 分頁 關鍵字，最近30條）與已入表紀錄精準修改/刪除引擎
 SHEET_ALIASES = {
@@ -1053,7 +1050,7 @@ def handle_row_range_query(sh, clean_txt):
         return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
 
     m_kw = re.match(r"^(?:查|找)\s*(?:(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s+)?(.+)", clean_txt.strip(), flags=re.I | re.S)
-    if m_kw and not re.match(r"^(?:體脂|體重|身體|消費|護膚)\$", m_kw.group(2).strip()):
+    if m_kw and not re.match(r"^(?:體脂|體重|身體|消費|護膚)\(\Z\)", m_kw.group(2).strip()):
         s_raw = m_kw.group(1) or ""
         kw_raw = m_kw.group(2).strip()
         kws = [k.lower() for k in re.split(r"\s+", kw_raw) if k]
@@ -1109,13 +1106,18 @@ def handle_row_range_query(sh, clean_txt):
     return "\n".join(lines)
 
 def handle_row_edit_or_delete(sh, clean_txt):
-    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s*(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)", clean_txt.strip(), flags=re.I | re.S)
-    if not m:
-        return None
-    op = m.group(1).lower()
-    s_title = _resolve_sheet_name(m.group(2))
-    row_idx = int(m.group(3))
-    edit_spec = (m.group(4) or "").strip()
+    txt_s = clean_txt.strip()
+    m = re.match(r"^(刪|刪除|del|delete|改|修改|update)\s*(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(.*)", txt_s, flags=re.I | re.S)
+    if m:
+        op, raw_sh, row_s, edit_spec = m.group(1).lower(), m.group(2), m.group(3), (m.group(4) or "").strip()
+    else:
+        m2 = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)\s*(刪|刪除|del|delete|改|修改|update)\s*(.*)", txt_s, flags=re.I | re.S)
+        if not m2:
+            return None
+        raw_sh, row_s, op, edit_spec = m2.group(1), m2.group(2), m2.group(3).lower(), (m2.group(4) or "").strip()
+
+    s_title = _resolve_sheet_name(raw_sh)
+    row_idx = int(row_s)
     ws = get_ws_ci(sh, s_title)
     if not ws:
         return f"⚠️ 找不到分頁 `{s_title}`。"
@@ -1154,6 +1156,7 @@ def handle_row_edit_or_delete(sh, clean_txt):
     except Exception as ex:
         return f"⚠️ 修改失敗：{str(ex)}"
 # === [PART 5A4/9] END ===
+
 
 
 
