@@ -1265,8 +1265,6 @@ def process_message(user_id, text, imgs, proj):
 
 
 
-
-
 # === [PART 5C/9] START ===
 # 【功能備註】Record 多模態解析執行（C段：指定日期Python零誤差營養精準計算＋動態應該攝取量目標）
     parts = [f"{prompt}\n\n用戶輸入：{clean_txt}"] + [_b64_to_part(img_b64) for img_b64 in (imgs or [])]
@@ -1285,7 +1283,9 @@ def process_message(user_id, text, imgs, proj):
         if not clean_txt:
             return "🤔 未偵測到可入表的紀錄項目，請補充文字說明。"
 
-        if any(k in clean_txt for k in ("蛋白", "鐵", "水", "卡路里", "kcal", "熱量", "飲食", "進食", "攝取", "食咗")):
+        is_other_cat = any(k in clean_txt.lower() for k in ("開支", "消費", "使咗", "買", "錢", "expense", "body", "體重", "體脂", "skin", "護膚", "存貨", "庫存"))
+        has_food_kw = any(k in clean_txt.lower() for k in ("蛋白", "鐵", "水", "卡路里", "kcal", "熱量", "飲食", "進食", "攝取", "食", "吃", "飲", "餐", "營養", "intake"))
+        if has_food_kw or not is_other_cat:
             target_ymd = ""
             m_iso = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", clean_txt)
             m_md = re.search(r"(\d{1,2})\s*(?:月|[-/])\s*(\d{1,2})\s*日?", clean_txt)
@@ -1303,9 +1303,9 @@ def process_message(user_id, text, imgs, proj):
             if target_ymd:
                 sh.preload(("intake", "medical record", "targets"))
                 ws = get_ws_ci(sh, "intake")
-                rows = ws.get_all_values() if ws else []
+                rows = ws.get_all_values() if ws else list()
                 tot_p = tot_fe = tot_w = tot_k = 0.0
-                items_out = []
+                items_out = list()
                 for r in rows[1:]:
                     if _norm_d_str(col_val(r, 0)) != target_ymd:
                         continue
@@ -1344,6 +1344,8 @@ def process_message(user_id, text, imgs, proj):
         )
         return call_gemini_smart([q_prompt], use_search=False, json_mode=False).strip()
 # === [PART 5C/9] END ===
+
+
 
     
 
