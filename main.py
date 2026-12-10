@@ -34,6 +34,7 @@
 # === [HEADER A] END ===
 
 
+
 # === [HEADER B] START ===
 # 【Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（下篇：功能規則、UI與運維）】
 #
@@ -45,15 +46,18 @@
 #      YYYY-MM-DD，預覽顯示日期標籤（如 [12-04]），正式入表寫入該指定日期；無提日期則預設今日香港日期。
 #    - 餐飲進食 vs 買食材區分：出街食飯／即時飲品消費同時進 intake 與 accounting；純買食材／超市貨品（或帶
 #      [accounting]）只進 accounting；純進食無提價錢只進 intake。accounting 漏填 payment 自動追問付款方式。
+#    - 動態消費分類與統一命名（PART 5B2）：消費分類（category）不限固定選項，支援自由擴展新分類（如美容、
+#      日用品、寵物、禮物等），Expense 月結自動按實際分類加總；項目名稱（item）自動去除多餘空格統一格式（如巴士38）。
 #    - 編號預覽與已入表紀錄操作（PART 5A4 & 5D）：
-#      • 預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」、「改 1 日期 12月4日」、「刪 1」或自然語言修改。
+#      • 預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」、「改 1 分類 美容」、「改 1 日期 12月4日」、「刪 1」。
 #      • 正式入表自動回報#列號；零AI調閱「intake #100-#110」或「查紀錄」；零AI關鍵字搜尋最近30條「查 accounting
-#        八達通」、「找 accounting 巴士」、「查 乳酪」；精準修改/刪除已入表「改 accounting #59 日期 12月4日」。
+#        八達通」、「找 accounting 巴士」、「查 乳酪」；雙向語序精準修改/刪除已入表（支援「改 accounting #78 $38.5」
+#        或「accounting #78 改 $38.5」）。
 #    - 零 AI 五大快捷查詢（收納於底部「📊 Stat」可折疊抽屜，點開選完自動收合）：🥗 Diet（動態目標缺口）、
-#      🩺 Body（最新身體/驗血指標）、💸 Expense（當月分類與付款方式加總）、✨ Skin（近7日護膚＋最後2次膚況）、
+#      🩺 Body（最新身體/驗血指標）、💸 Expense（當月動態分類與付款方式加總）、✨ Skin（近7日護膚＋最後2次膚況）、
 #      📦 Stock（分牌子列出餘數，多牌子品項自動加總顯示 [總計：XX]）。
-#    - 指定日期 Python 零誤差營養統計（PART 5C）：凡問任何指定日期的營養或飲食（如「12月7日的蛋白質」），
-#      直接由 Python 逐列精準加總並對照 _calc_smart_targets() 動態目標（已攝取 / 應該攝取量，尚差／✅ 已達標）。
+#    - 零 AI 指定日期營養統計（PART 5B1）：凡問任何指定日期的營養或飲食（如「12月9日」、「12月9日的蛋白質」、
+#      「尋日食咗咩」），直接於路由頂層攔截並由 Python 逐列精準加總，對照 _calc_smart_targets() 動態目標（尚差／✅ 已達標）。
 #    - 出入庫與牌子/單位：Inventory 6 欄 [日期, 項目, 牌子, 出入庫數量, 單位, 剩餘]，僅明確提「入庫/出庫」才觸發，
 #      按 (項目, 牌子) 獨立累計結餘，支援包裝乘法換算（30粒x10 → +300粒）並沿用歷史單位。對話僅存 localStorage。
 # 2. 📌 To-Do 內嵌式隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
@@ -76,11 +80,9 @@
 # 五、Render 部署與 Google Apps Script（GAS）運維設定
 # ------------------------------------------------------------------------------
 # 1. Render Web Service（Python 3，python main.py，PORT 10000）；套件：flask, google-genai, requests, pytz, python-dotenv。
-# 2. 環境變數：GEMINI_API_KEY、GROQ_API_KEY（無縫接力備援）、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_*。
+# 2. 環境變數：GEMINI_API_KEY、GROQ_API_KEY（12秒超時無縫接力備援）、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_*。
 # 3. GAS 協議（Asia/Hong_Kong）：doGet(e) 讀取、doPost(e) 支援 append / update / delete；8 個標準分頁。
 # === [HEADER B] END ===
-
-
 
 
 
