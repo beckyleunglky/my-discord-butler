@@ -1161,7 +1161,65 @@ def handle_row_edit_or_delete(sh, clean_txt):
 
 
 # === [PART 5B1/9] START ===
-# 【功能備註】Record 路由分流、快捷查詢攔截與待確認預覽修改上下文（B1段）
+# 【功能備註】Record 路由分流、零AI快捷與指定日期營養查詢攔截、待確認預覽修改上下文（B1段）
+def _try_direct_date_nutrition(sh, clean_txt, hk_now):
+    low = clean_txt.lower()
+    if any(k in low for k in ("$", "元", "蚊", "八達通", "red", "tb", "earn", "現金", "入庫", "出庫", "體重", "體脂", "心率", "血壓", "護膚", "面膜", "開支", "消費", "使咗", "買", "expense", "body", "skin", "存貨", "庫存")):
+        return None
+    has_food_kw = any(k in low for k in ("蛋白", "鐵", "水", "卡路里", "kcal", "熱量", "飲食", "進食", "攝取", "食", "吃", "飲", "餐", "營養", "intake"))
+    m_iso = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", clean_txt)
+    m_md = re.search(r"(\d{1,2})\s*(?:月|[-/])\s*(\d{1,2})\s*日?", clean_txt)
+    target_ymd = ""
+    if m_iso:
+        target_ymd = f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
+    elif m_md:
+        target_ymd = f"{hk_now.year:04d}-{int(m_md.group(1)):02d}-{int(m_md.group(2)):02d}"
+    elif any(w in clean_txt for w in ("昨日", "尋日", "琴日")):
+        target_ymd = (hk_now - timedelta(days=1)).strftime("%Y-%m-%d")
+    elif "前日" in clean_txt:
+        target_ymd = (hk_now - timedelta(days=2)).strftime("%Y-%m-%d")
+    elif any(w in clean_txt for w in ("今日", "今天")) and has_food_kw:
+        target_ymd = hk_now.strftime("%Y-%m-%d")
+    if not target_ymd:
+        return None
+    if not has_food_kw and len(clean_txt) > 14:
+        return None
+
+    sh.preload(("intake", "medical record", "targets"))
+    ws = get_ws_ci(sh, "intake")
+    rows = ws.get_all_values() if ws else list()
+    tot_p = tot_fe = tot_w = tot_k = 0.0
+    items_out = list()
+    for r in rows[1:]:
+        if _norm_d_str(col_val(r, 0)) != target_ymd:
+            continue
+        item_n = col_val(r, 2)
+        portion = col_val(r, 3)
+        p_v = safe_float(col_val(r, 4))
+        fe_v = safe_float(col_val(r, 5))
+        k_v = safe_float(col_val(r, 6))
+        w_v = safe_float(portion) if "ml" in portion.lower() else 0.0
+        tot_p += p_v
+        tot_fe += fe_v
+        tot_w += w_v
+        tot_k += k_v
+        p_tag = f" ({portion})" if portion else ""
+        items_out.append(f"• {item_n}{p_tag}：蛋白 {p_v:g}g / 鐵 {fe_v:g}mg / {k_v:g}kcal")
+    if not items_out:
+        return f"📭 {target_ymd} 尚無任何 intake 飲食紀錄。"
+    t_p, t_fe, t_w, t_kcal = _calc_smart_targets(sh)
+    def _gap(cur, tgt, unit):
+        diff = round(tgt - cur, 1)
+        return f"{cur:g}{unit} / {tgt:g}{unit}（✅ 已達標）" if diff <= 0 else f"{cur:g}{unit} / {tgt:g}{unit}（尚差 {diff:g}{unit}）"
+    return (
+        f"🥗 {target_ymd} 營養攝取進度與目標：\n"
+        f"• 蛋白質：{_gap(round(tot_p, 1), t_p, 'g')}\n"
+        f"• 鐵質：{_gap(round(tot_fe, 1), t_fe, 'mg')}\n"
+        f"• 水分：{_gap(round(tot_w, 0), t_w, 'ml')}\n"
+        f"• 熱量：{_gap(round(tot_k, 0), t_kcal, 'kcal')}\n\n"
+        f"明細如下：\n" + "\n".join(items_out)
+    )
+
 def process_message(user_id, text, imgs, proj):
     hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
     ts_str = hk_now.strftime("%Y-%m-%d %H:%M")
@@ -1210,6 +1268,11 @@ def process_message(user_id, text, imgs, proj):
     if "存貨" in clean_txt or "inventory" in low_cmd:
         return handle_inventory_query(sh)
 
+    if not imgs and not PENDING_RECORDS.get(user_id):
+        direct_nutri = _try_direct_date_nutrition(sh, clean_txt, hk_now)
+        if direct_nutri is not None:
+            return direct_nutri
+
     prev_pending = PENDING_RECORDS.get(user_id)
     is_edit_pending = bool(prev_pending) and (
         any(k in low_cmd for k in ("不", "唔", "no", "改", "刪", "除", "走"))
@@ -1229,6 +1292,7 @@ def process_message(user_id, text, imgs, proj):
             "4. 若修改 accounting 的「單價（unit_price）」或「數量（qty）」，自動重算 total = qty * unit_price；若改 total 則重算 unit_price = total / qty。\n"
         )
 # === [PART 5B1/9] END ===
+
 
 
 
