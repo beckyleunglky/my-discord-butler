@@ -1236,7 +1236,7 @@ def process_message(user_id, text, imgs, proj):
 
 
 # === [PART 5B2/9] START ===
-# 【功能備註】五大分頁結構化解析Prompt（支援補記日期 YYYY-MM-DD 與 Inventory 分離品項/牌子）（B2段）
+# 【功能備註】五大分頁結構化解析Prompt（支援補記日期、統一項目命名無多餘空格與Inventory分離品項/牌子）（B2段）
     prompt = (
         f"目前香港今日日期：{today_ymd}（{hk_now.strftime('%A')}）。\n"
         "你是專屬個人生活與財務記帳解析引擎。請從用戶的文字或收據/食物/體脂磅/護膚/皮膚特寫圖片中提取結構化紀錄，並嚴格輸出純 JSON（不要任何 markdown 標記或解釋）：\n"
@@ -1254,7 +1254,7 @@ def process_message(user_id, text, imgs, proj):
         "   - 情況 B（純買食材／超市貨品／未食用的食品採購，如「買乳酪 2盒 $171」、「超市買牛奶/生果/急凍藍莓」或帶 [accounting] 標記）：**只記在 accounting，intake 必須為 []**！\n"
         "   - 情況 C（純進食無提價錢，如「食咗2隻蛋」、「飲水 500ml」）：只記在 intake，accounting 為 []。\n"
         "2. intake 營養估算規則：凡有進食食物或飲品，必須根據香港常見餐飲份量主動合理估算 protein（克）、iron（毫克）、water（毫升，湯水/飲品估算水量，固體食物填0）與 kcal（卡路里），不可全填 0；純維他命補充品無熱量則可填 0。\n"
-        "3. accounting 類別必須盡量歸入單字：食、衣、住、行、娛樂、醫療、其他；單價與數量明確時，total 必須等於 qty * unit_price；若用戶無提及付款方式，payment 必須留空字串 \"\"（不可亂猜）。\n"
+        "3. accounting 規則：類別必須歸入單字（食、衣、住、行、娛樂、醫療、其他）；項目名稱（item）必須統一格式，中文與路線編號/英文之間不留多餘空格（例如「巴士 38」一律統一輸出為「巴士38」，「小巴 406」統一為「小巴406」），確保同一交通或消費項目名稱一致；若用戶無提及付款方式，payment 必須留空字串 \"\"。\n"
         "4. medical 規則：體重、心率、BMI、體脂率、血壓等身體數據全部放入 medical，體重 category 填 Body Measurement，value 保留單位（如 56.3kg）。\n"
         "5. skincare 規則：塗抹護膚品、敷面膜、使用美容儀，或上傳皮膚/面部特寫相片時，必須填入 skincare。\n"
         "6. inventory 規則：只有當用戶明確提及「入庫」時才填入正數 delta；明確提及「出庫」時才填入負數 delta；務必將「item（品項）」與「brand（牌子）」分開填寫（如「面膜 肌研 入庫 30塊」→ item=\"面膜\", brand=\"肌研\"）；支援包裝乘法（如「30粒x10」→ 300 粒）。\n"
