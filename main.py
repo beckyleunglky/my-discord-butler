@@ -1,94 +1,3 @@
-# === [HEADER A] START ===
-# 【Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（上篇：架構與效能紀律）】
-#
-# 一、程式碼分段與防截斷規範
-# ------------------------------------------------------------------------------
-# 1. 長度控制：每次修改或輸出程式碼（含 Header 總綱）凡超過 40-50 行必須按功能拆分為多段
-#    （如 HEADER 1/2 & 2/2、PART 4A-4C/9、PART 5A-5D/9、PART 6A-6C/9、PART 7A-7E/9、PART 8A-8B/9），
-#    每段加上清晰起止標記（# === [PART X/9] START/END ===）與一行中文功能備註，輸出 100% 完整逐行版。
-# 2. 模組自足原則：跨分段使用的標準庫（如 timedelta）必須在該分段頂部獨立導入，避免依賴前置分段。
-# 3. 全檔模組架構（完整 PART 1 至 PART 9 連續無跳號）：
-#    - HEADER 1/2 & 2/2            ：應用程式規格、雲端運維與 AI 協作總綱。
-#    - PART 1/9                    ：基礎設定、dotenv 載入、GAS_WEBAPP_URL 試算表轉接引擎（並行讀取與 20秒 TTL 快取）。
-#    - PART 2A & 2B/9              ：零硬編碼動態模型抓取與智慧呼叫引擎（Gemini 省額度單輪 ＋ Groq 免費 API 無縫接力）。
-#    - PART 3/9                    ：雲端專案與 chat_logs 6 欄資料庫操作（非同步背景線程寫入）。
-#    - PART 4A/4B/4C/9             ：Daily Analysis（動態目標 _calc_smart_targets）、_b64_to_part 圖片封裝、To Txt OCR 與聯網問答。
-#    - PART 5A/5A1/5A2/5A3/5A4/9   ：Inventory 6 欄（含牌子）分牌子結餘與 [總計：XX]、補記指定日期寫入並回報#列號、
-#                                    零AI查詢（Diet/Body/Expense/Skin/Stock）、to-do 三層排序、#列號區間與「查/找」關鍵字搜尋。
-#    - PART 5B1/5B2/5C/5D/9        ：Record 路由分流、餐飲vs食材分流、指定日期 Python 零誤差營養統計＋動態目標對照、
-#                                    漏填付款方式追問、1.2.3.編號預覽（含補記日期與牌子標籤）與修改。
-#    - PART 6A/6B/6C/9             ：全平台自適應雙主題網頁（Microsoft JhengHei UI 中英統一字體、10px 俐落小圓角、
-#                                    手機 100% 高度貼齊、內嵌 To-Do 視圖、全屏 +Project 管理、可折疊 Stat 抽屜）。
-#    - PART 7A/7B/7C/7D/7E/9       ：前端完整 <script> 引擎（跳秒計時、點擊氣泡靜音複製、Record 本地 10 條記憶、
-#                                    可折疊 📊 Stat 抽屜、精簡按鈕字眼、To-Do 拖曳手柄 ⠿ 上下拉推調序與雙向勾選）。
-#    - PART 8A & 8B/9              ：PNG 圖示生成（/icon.png 與純白 /blank.png）、可 Install PWA Manifest、PIN 驗證與 To-Do 路由。
-#    - PART 9/9                    ：雲端專案管理路由（新建/改名/刪除）、/api/chat 對話主路由與伺服器啟動入口。
-#
-# 二、AI 模型與多模態效能紀律
-# ------------------------------------------------------------------------------
-# 1. 零硬編碼模型版本與雙引擎接力：保留 client.models.list() 動態過濾非文字/預覽模型（image/imagen/veo/tts/
-#    audio/live/customtools/preview/exp），優先選用最多 4 個正式版 Flash-Lite / Flash 模型並採用省額度單輪輪詢；
-#    當 Gemini 遇到 429 免費額度上限或 503 塞車時，自動無縫切換至 Groq 免費 API（動態抓取可用文字與視覺模型）。
-# 2. 新版 SDK 圖片傳送規範：所有傳入 Gemini 的 Base64 圖片統一經由 _b64_to_part() 封裝為 types.Part.from_bytes。
-# 3. 效能加速架構：並行讀取 Google Sheets（ThreadPoolExecutor）、20 秒短期 TTL 快取及非同步寫入 chat_logs。
-# === [HEADER A] END ===
-
-
-
-# === [HEADER B] START ===
-# 【Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（下篇：功能規則、UI與運維）】
-#
-# 三、四大功能模組與 Google Sheets 數據分流規則
-# ------------------------------------------------------------------------------
-# 1. 📝 Record 模式（每次進入預設停留在 Record 頁）：
-#    - 支援文字及食物/收據/體脂磅/護膚/皮膚特寫圖片解析，先顯示編號預覽確認卡片（✅ OK / 🗑️ Del）。
-#    - 補記過去日期支援：寫明過去或指定日期（如「12月4日 冒險樂園 $20 現金」、「尋日食咗2隻蛋」）自動換算為
-#      YYYY-MM-DD，預覽顯示日期標籤（如 [12-04]），正式入表寫入該指定日期；無提日期則預設今日香港日期。
-#    - 餐飲進食 vs 買食材區分：出街食飯／即時飲品消費同時進 intake 與 accounting；純買食材／超市貨品（或帶
-#      [accounting]）只進 accounting；純進食無提價錢只進 intake。accounting 漏填 payment 自動追問付款方式。
-#    - 動態消費分類與統一命名（PART 5B2）：消費分類（category）不限固定選項，支援自由擴展新分類（如美容、
-#      日用品、寵物、禮物等），Expense 月結自動按實際分類加總；項目名稱（item）自動去除多餘空格統一格式（如巴士38）。
-#    - 編號預覽與已入表紀錄操作（PART 5A4 & 5D）：
-#      • 預覽每項帶「1. 2. 3.」編號，支援「改 2 單價 53.1」、「改 1 分類 美容」、「改 1 日期 12月4日」、「刪 1」。
-#      • 正式入表自動回報#列號；零AI調閱「intake #100-#110」或「查紀錄」；零AI關鍵字搜尋最近30條「查 accounting
-#        八達通」、「找 accounting 巴士」、「查 乳酪」；雙向語序精準修改/刪除已入表（支援「改 accounting #78 $38.5」
-#        或「accounting #78 改 $38.5」）。
-#    - 零 AI 五大快捷查詢（收納於底部「📊 Stat」可折疊抽屜，點開選完自動收合）：🥗 Diet（動態目標缺口）、
-#      🩺 Body（最新身體/驗血指標）、💸 Expense（當月動態分類與付款方式加總）、✨ Skin（近7日護膚＋最後2次膚況）、
-#      📦 Stock（分牌子列出餘數，多牌子品項自動加總顯示 [總計：XX]）。
-#    - 零 AI 指定日期營養統計（PART 5B1）：凡問任何指定日期的營養或飲食（如「12月9日」、「12月9日的蛋白質」、
-#      「尋日食咗咩」），直接於路由頂層攔截並由 Python 逐列精準加總，對照 _calc_smart_targets() 動態目標（尚差／✅ 已達標）。
-#    - 出入庫與牌子/單位：Inventory 6 欄 [日期, 項目, 牌子, 出入庫數量, 單位, 剩餘]，僅明確提「入庫/出庫」才觸發，
-#      按 (項目, 牌子) 獨立累計結餘，支援包裝乘法換算（30粒x10 → +300粒）並沿用歷史單位。對話僅存 localStorage。
-# 2. 📌 To-Do 內嵌式隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）：
-#    - 無彈窗內嵌視圖（#todoView），動態日期標題，支援無日期無限期事項及未來 7 日精準日曆格式化。
-#    - 三層智慧分組排序（PART 5A3）：第 1 組當日（及已過期）置頂（暖焦糖高亮）→ 第 2 組無日期居中 →
-#      第 3 組有排有日期的未來事項按日期由近至遠排列 → 已完成（done）沉底。
-#    - 每條左側配置拖曳手柄「⠿」，支援手機觸控與電腦滑鼠上下拉推調整次序（localStorage 自動記憶）；右側配「✏️」
-#      修改按鈕，Tick / Untick 透過 append 追加最新狀態列永久保存；上限最多 30 條。
-# 3. 🖼️ To Txt（ocr）模式：純過渡極速辨識通道（無彈窗靜音 📋 Copy 與清空畫面），不寫入 chat_logs，隱藏專案列。
-# 4. 💬 Chat 與自訂 Project：啟用 Google 聯網搜尋（Chat 唯讀參考 intake/accounting），禁用八股開場白及 ### / *** 符號。
-#
-# 四、前端 UI/UX 保留項目
-# ------------------------------------------------------------------------------
-# 1. 全站中英文統一指定 "Microsoft JhengHei UI" 字體；全站按鈕與輸入框採用 10px 俐落小圓角防吃字；
-#    -webkit-fill-available / 100dvh 貼齊手機可視高度；電腦滑鼠裝置（html.is-pc）白底黑字，手機深色黑底白字；
-#    manifest.json 指向純白 /blank.png（192x192 / 512x512），支援 Install App 且純白無置中 Logo 啟動。
-# 2. 頂部雙列滿版等寬導航：第一行四掣（📝 Record、💬 Chat、🖼️ To Txt、📌 To-Do）；第二行 ➕ Project 全屏管理 ＋ 自訂專案。
-# 3. 底部雙層順手排版：可折疊 Stat 抽屜（預設隱藏）＋ 操作與媒體列（📸/🖼️/📊 Stat/📋 Copy/✅ OK/🗑️ Del）＋ 輸入列。
-#
-# 五、Render 部署與 Google Apps Script（GAS）運維設定
-# ------------------------------------------------------------------------------
-# 1. Render Web Service（Python 3，python main.py，PORT 10000）；套件：flask, google-genai, requests, pytz, python-dotenv。
-# 2. 環境變數：GEMINI_API_KEY、GROQ_API_KEY（12秒超時無縫接力備援）、GAS_WEBAPP_URL、APP_PIN（預設 1110）、TARGET_*。
-# 3. GAS 協議（Asia/Hong_Kong）：doGet(e) 讀取、doPost(e) 支援 append / update / delete；8 個標準分頁。
-# === [HEADER B] END ===
-
-
-
-
-
-
 # === [PART 1/9] START ===
 # 【功能備註】基礎設定、20秒TTL快取、寫入失效與 GAS_WEBAPP_URL 並行試算表轉接引擎
 import os
@@ -827,11 +736,8 @@ def commit_pending_to_sheets(sh, data, hk_now):
 
 
 
-
-
-
 # === [PART 5A2/9] START ===
-# 【功能備註】Record 零AI消耗三大快速查詢（Body/Expense/Skin）與近30日五大分頁明細讀取器
+# 【功能備註】Record 零AI消耗三大快速查詢（Body/Expense $00.00格式/Skin）與近30日五大分頁明細讀取器
 from datetime import timedelta
 
 def handle_body_query(sh):
@@ -874,12 +780,12 @@ def handle_expense_query(sh, hk_now):
         pay_sum[pay] = round(pay_sum.get(pay, 0.0) + amt, 2)
     if total_all == 0 and not cat_sum:
         return f"💸 本月（{ym}）暫無消費紀錄。"
-    lines = [f"💸 本月開支總結（{ym}｜合共 ${total_all:g}）：", "【按分類】"]
+    lines = [f"💸 本月開支總結（{ym}｜合共 \${total_all:.2f}）：", "【按分類】"]
     for k, v in sorted(cat_sum.items(), key=lambda x: -x[1]):
-        lines.append(f"• {k}：${v:g}")
+        lines.append(f"• {k}：\${v:.2f}")
     lines.append("【按付款方式】")
     for k, v in sorted(pay_sum.items(), key=lambda x: -x[1]):
-        lines.append(f"• {k}：${v:g}")
+        lines.append(f"• {k}：\${v:.2f}")
     return "\n".join(lines)
 
 def handle_skin_query(sh, hk_now):
@@ -934,6 +840,10 @@ def get_recent_30d_records(sh, hk_now):
             out.append(f"【{label}】\n" + "\n".join(rows[-60:]))
     return "\n\n".join(out) if out else "（最近 30 日暫無紀錄）"
 # === [PART 5A2/9] END ===
+
+
+
+
 
 
 
@@ -1004,7 +914,7 @@ def append_genie_todos(sh, rows):
 
 
 # === [PART 5A4/9] START ===
-# 【功能備註】五大分頁 #列號 區間查詢、關鍵字搜尋（查/找 分頁 關鍵字，最近30條）與已入表紀錄精準修改/刪除引擎
+# 【功能備註】五大分頁 #列號 區間查詢、關鍵字搜尋（整齊對齊與\$00.00金額格式）與已入表紀錄精準修改/刪除引擎
 SHEET_ALIASES = {
     "intake": "intake", "飲食": "intake",
     "accounting": "accounting", "記帳": "accounting", "開支": "accounting",
@@ -1015,6 +925,27 @@ SHEET_ALIASES = {
 
 def _resolve_sheet_name(raw_name):
     return SHEET_ALIASES.get(str(raw_name or "").strip().lower(), "")
+
+def _vw(s):
+    return sum(2 if ord(ch) > 127 else 1 for ch in str(s or ""))
+
+def _pad_r(s, w):
+    txt = str(s or "")
+    return txt + " " * max(0, w - _vw(txt))
+
+def _fmt_search_row(s_title, idx, r, show_sheet=False):
+    prefix = f"{s_title} #{idx}" if show_sheet else f"#{idx}"
+    d_str = _norm_d_str(col_val(r, 0))
+    if s_title == "accounting" and len(r) >= 6:
+        cat = col_val(r, 1)
+        item = col_val(r, 2)
+        qty_s = f"{safe_float(col_val(r, 3), 1.0):g}"
+        up_s = f"\${safe_float(col_val(r, 4)):.2f}"
+        tot_s = f"\${safe_float(col_val(r, 5)):.2f}"
+        pay = col_val(r, 6)
+        return (prefix, d_str, cat, item, qty_s, up_s, tot_s, pay)
+    vals = [d_str] + [str(x).strip() for x in r[1:] if str(x).strip()]
+    return (prefix, " | ".join(vals))
 
 def _gas_post_row(sheet_title, payload):
     url = os.environ.get("GAS_WEBAPP_URL", "").strip()
@@ -1048,7 +979,9 @@ def handle_row_range_query(sh, clean_txt):
             for idx in range(start_i, len(rows) + 1):
                 r = rows[idx - 1]
                 if any(str(x).strip() for x in r):
-                    out.append(f"• [{s_title} #{idx}] " + " | ".join(str(x).strip() for x in r if str(x).strip()))
+                    d_clean = _norm_d_str(col_val(r, 0))
+                    rest = [str(x).strip() for x in r[1:7] if str(x).strip()]
+                    out.append(f"[{s_title} #{idx}] {d_clean} | " + " | ".join(rest))
         return "\n".join(out) if len(out) > 1 else "📭 目前尚無已入表紀錄。"
 
     m_kw = re.match(r"^(?:查|找)\s*(?:(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s+)?(.+)", clean_txt.strip(), flags=re.I | re.S)
@@ -1058,7 +991,7 @@ def handle_row_range_query(sh, clean_txt):
         kws = [k.lower() for k in re.split(r"\s+", kw_raw) if k]
         target_sheets = (_resolve_sheet_name(s_raw),) if s_raw else ("intake", "accounting", "medical record", "skin care", "Inventory")
         sh.preload(target_sheets)
-        hits = list()
+        raw_hits = list()
         acc_sum = 0.0
         for s_title in target_sheets:
             ws = get_ws_ci(sh, s_title)
@@ -1069,21 +1002,35 @@ def handle_row_range_query(sh, clean_txt):
                 r = rows[idx - 1]
                 row_str = " | ".join(str(x).strip() for x in r)
                 if all(k in row_str.lower() for k in kws):
-                    tag = f"#{idx}" if s_raw else f"{s_title} #{idx}"
-                    hits.append(f"• `{tag}` | " + " | ".join(str(x).strip() for x in r if str(x).strip()))
+                    raw_hits.append(_fmt_search_row(s_title, idx, r, show_sheet=not bool(s_raw)))
                     if s_title == "accounting" and len(r) >= 6:
                         acc_sum += safe_float(r[5])
-                    if len(hits) >= 30:
+                    if len(raw_hits) >= 30:
                         break
-            if len(hits) >= 30:
+            if len(raw_hits) >= 30:
                 break
         scope_lbl = s_raw if s_raw else "全部分頁"
-        if not hits:
+        if not raw_hits:
             return f"🔍 在「{scope_lbl}」找不到與「{kw_raw}」相關的紀錄。"
-        header = f"🔍 「{scope_lbl}」搜尋「{kw_raw}」最近 {len(hits)} 條紀錄"
+
+        acc_rows = [h for h in raw_hits if len(h) == 8]
+        if len(acc_rows) == len(raw_hits):
+            w_p = max(_vw(h[0]) for h in acc_rows)
+            w_i = max(_vw(h[3]) for h in acc_rows)
+            w_q = max(_vw(h[4]) for h in acc_rows)
+            w_u = max(_vw(h[5]) for h in acc_rows)
+            w_t = max(_vw(h[6]) for h in acc_rows)
+            lines = [
+                f"{_pad_r(h[0], w_p)} | {h[1]} | {h[2]} | {_pad_r(h[3], w_i)} | {h[4].rjust(w_q)} | {h[5].rjust(w_u)} | {h[6].rjust(w_t)} | {h[7]}"
+                for h in acc_rows
+            ]
+        else:
+            lines = [f"{h[0]} | {h[1]}" if len(h) == 2 else " | ".join(h) for h in raw_hits]
+
+        header = f"🔍「{scope_lbl}」搜尋「{kw_raw}」最近 {len(raw_hits)} 條紀錄"
         if s_raw and _resolve_sheet_name(s_raw) == "accounting":
-            header += f"（合計：\${acc_sum:g}）"
-        return header + "：\n" + "\n".join(hits)
+            header += f"（合計：\${acc_sum:.2f}）"
+        return header + "：\n" + "\n".join(lines)
 
     m = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\s*\(\Z\)", low)
     if not m:
@@ -1104,7 +1051,9 @@ def handle_row_range_query(sh, clean_txt):
     lines = [f"📑 {s_title} #{r1}" + (f"-#{end_idx}" if end_idx > r1 else "") + "："]
     for idx in range(r1, end_idx + 1):
         row_vals = [str(x).strip() for x in rows[idx - 1]]
-        lines.append(f"• `#{idx}` | " + " | ".join(row_vals))
+        if idx > 1 and row_vals:
+            row_vals[0] = _norm_d_str(row_vals[0])
+        lines.append(f"#{idx} | " + " | ".join(row_vals))
     return "\n".join(lines)
 
 def handle_row_edit_or_delete(sh, clean_txt):
@@ -1132,10 +1081,10 @@ def handle_row_edit_or_delete(sh, clean_txt):
         ok, err = _gas_post_row(s_title, {"action": "delete", "row_index": row_idx})
         if not ok:
             return f"⚠️ 刪除失敗：{err}"
-        return f"🗑️ 已從 {s_title} 刪除 `#{row_idx}`（原內容：{' | '.join(old_row)}）！"
+        return f"🗑️ 已從 {s_title} 刪除 #{row_idx}（原內容：{' | '.join(old_row)}）！"
 
     if not edit_spec:
-        return f"⚠️ 請在 `#{row_idx}` 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 總計 110`"
+        return f"⚠️ 請在 #{row_idx} 後面寫明要修改的內容，例如：`改 {s_title} #{row_idx} 總計 110`"
 
     sys_p = (
         f"你係 Google Sheets 單列精準修改器。分頁名稱：`{s_title}`，列號：`#{row_idx}`。\n"
@@ -1419,9 +1368,8 @@ def process_message(user_id, text, imgs, proj):
     
 
 
-
 # === [PART 5D/9] START ===
-# 【功能備註】五大分頁編號預覽卡片生成（含補記日期與Inventory牌子顯示）與漏填付款方式追問
+# 【功能備註】五大分頁編號預覽卡片生成（含補記日期、Inventory牌子與$00.00金額格式）與漏填付款方式追問
     PENDING_RECORDS[user_id] = parsed
     today_ymd = hk_now.strftime("%Y-%m-%d")
     def _d_tag(obj):
@@ -1440,7 +1388,7 @@ def process_message(user_id, text, imgs, proj):
         tot = safe_float(ex.get("total", 0)) or round(qty * up, 2)
         pay_val = str(ex.get("payment", "")).strip()
         pay = f" [{pay_val}]" if pay_val else " [⚠️未填付款方式]"
-        item_lines.append(f"{idx}. 💸 [accounting]{_d_tag(ex)} [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:g} / 總計 ${tot:g}）{pay}")
+        item_lines.append(f"{idx}. 💸 [accounting]{_d_tag(ex)} [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:.2f} / 總計 ${tot:.2f}）{pay}")
         idx += 1
     for m in parsed.get("medical") or []:
         item_lines.append(f"{idx}. 🩺 [medical record]{_d_tag(m)} [{m.get('category')}] {m.get('item')} — {m.get('value')}")
@@ -1472,7 +1420,6 @@ def process_message(user_id, text, imgs, proj):
         return "⚠️ 請補充 **付款方式（payment method）**（如八達通 / Red / TB / Earn more / 現金）：\n" + "\n".join(item_lines)
     return "📋 預覽確認（按「✅ OK」入表，或輸入編號修改如 `改 1 單價 50`）：\n" + "\n".join(item_lines)
 # === [PART 5D/9] END ===
-
 
 
 
