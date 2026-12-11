@@ -780,12 +780,12 @@ def handle_expense_query(sh, hk_now):
         pay_sum[pay] = round(pay_sum.get(pay, 0.0) + amt, 2)
     if total_all == 0 and not cat_sum:
         return f"💸 本月（{ym}）暫無消費紀錄。"
-    lines = [f"💸 本月開支總結（{ym}｜合共 \${total_all:.2f}）：", "【按分類】"]
+    lines = [f"💸 本月開支總結（{ym}｜合共 \${total_all:,.2f}）：", "【按分類】"]
     for k, v in sorted(cat_sum.items(), key=lambda x: -x[1]):
-        lines.append(f"• {k}：\${v:.2f}")
+        lines.append(f"• {k}：\${v:,.2f}")
     lines.append("【按付款方式】")
     for k, v in sorted(pay_sum.items(), key=lambda x: -x[1]):
-        lines.append(f"• {k}：\${v:.2f}")
+        lines.append(f"• {k}：\${v:,.2f}")
     return "\n".join(lines)
 
 def handle_skin_query(sh, hk_now):
@@ -940,8 +940,8 @@ def _fmt_search_row(s_title, idx, r, show_sheet=False):
         cat = col_val(r, 1)
         item = col_val(r, 2)
         qty_s = f"{safe_float(col_val(r, 3), 1.0):g}"
-        up_s = f"\${safe_float(col_val(r, 4)):.2f}"
-        tot_s = f"\${safe_float(col_val(r, 5)):.2f}"
+        up_s = f"\${safe_float(col_val(r, 4)):,.2f}"
+        tot_s = f"\${safe_float(col_val(r, 5)):,.2f}"
         pay = col_val(r, 6)
         return (prefix, d_str, cat, item, qty_s, up_s, tot_s, pay)
     vals = [d_str] + [str(x).strip() for x in r[1:] if str(x).strip()]
@@ -1029,7 +1029,7 @@ def handle_row_range_query(sh, clean_txt):
 
         header = f"🔍「{scope_lbl}」搜尋「{kw_raw}」最近 {len(raw_hits)} 條紀錄"
         if s_raw and _resolve_sheet_name(s_raw) == "accounting":
-            header += f"（合計：\${acc_sum:.2f}）"
+            header += f"（合計：\${acc_sum:,.2f}）"
         return header + "：\n" + "\n".join(lines)
 
     m = re.match(r"^(intake|accounting|medical\s*record|medical|skin\s*care|skin|inventory|飲食|記帳|開支|身體|護膚|庫存|存貨)\s*#?(\d+)(?:\s*[-~至到]\s*#?(\d+))?\s*\(\Z\)", low)
@@ -1388,7 +1388,7 @@ def process_message(user_id, text, imgs, proj):
         tot = safe_float(ex.get("total", 0)) or round(qty * up, 2)
         pay_val = str(ex.get("payment", "")).strip()
         pay = f" [{pay_val}]" if pay_val else " [⚠️未填付款方式]"
-        item_lines.append(f"{idx}. 💸 [accounting]{_d_tag(ex)} [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:.2f} / 總計 ${tot:.2f}）{pay}")
+        item_lines.append(f"{idx}. 💸 [accounting]{_d_tag(ex)} [{ex.get('category')}] {ex.get('item')} ×{qty:g}（單價 ${up:,.2f} / 總計 ${tot:,.2f}）{pay}")
         idx += 1
     for m in parsed.get("medical") or []:
         item_lines.append(f"{idx}. 🩺 [medical record]{_d_tag(m)} [{m.get('category')}] {m.get('item')} — {m.get('value')}")
