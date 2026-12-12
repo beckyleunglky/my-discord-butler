@@ -312,8 +312,9 @@ function renderTodoItems(list){
     let row = document.createElement("div");
     row.className = "td-item" + (isToday && !isDone ? " today" : "") + (isDone ? " done" : "");
     row.dataset.key = _tdKey(it);
-    row.innerHTML = "<span class='td-drag' title='按住上下拖曳排序' style='cursor:grab;opacity:.55;padding:2px 4px;font-size:16px;user-select:none;touch-action:none'>⠿</span><div class='td-chk'>" + (isDone ? "✅" : "⬜") + "</div>" + (parts.prefix ? "<div class='td-prefix'></div>" : "") + "<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
-    if(parts.prefix) row.querySelector(".td-prefix").innerText = parts.prefix;
+    row.innerHTML = "<span class='td-drag' title='按住上下拖曳排序' style='cursor:grab;opacity:.55;padding:2px 4px;font-size:16px;user-select:none;touch-action:none'>⠿</span><div class='td-chk'>" + (isDone ? "✅" : "⬜") + "</div><div class='td-prefix'></div><div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
+    let prefEl = row.querySelector(".td-prefix");
+    if(parts.prefix){ prefEl.innerText = parts.prefix; } else { prefEl.innerText = "　　 　　　"; prefEl.style.visibility = "hidden"; }
     row.querySelector(".td-title").innerText = parts.title;
     let dragEl = row.querySelector(".td-drag");
     dragEl.onclick = e => e.stopPropagation();
@@ -353,4 +354,3 @@ function renderTodoItems(list){
 }
 """
 # === [TODO_MODULE 5/5] END ===
-
