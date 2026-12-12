@@ -1,14 +1,18 @@
 # Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（上篇）
 
 ## 一、AI 程式碼分段與協作紀律
-1. **嚴格短分段輸出**：凡修改或輸出程式碼（含本文件），超過 40-50 行必須按功能拆分為獨立短分段（如 `PART 5A/9`、`TODO_MODULE 1/5`），每段加上清晰起止標記（`# === [PART X/9] START/END ===` 或 `# === [TODO_MODULE X/5] START/END ===`）與一行中文功能備註；修改任何分段必須輸出 **100% 完整獨立逐行版**供直接覆蓋，絕不省略行數。
+1. **嚴格短分段輸出**：凡修改或輸出程式碼（含本文件），超過 40-50 行必須按功能拆分為獨立短分段（如 `PART 5A/9`、`TODO_MODULE 1/5`、`TAG_MODULE 1/4`），每段加上清晰起止標記（`# === [PART X/9] START/END ===`）與一行中文功能備註；修改任何分段必須輸出 **100% 完整獨立逐行版**供直接覆蓋，絕不省略行數。
 2. **模組自足原則**：跨分段使用的標準庫（如 `timedelta`）必須在該分段頂部獨立導入，避免依賴前置分段。
 3. **全專案檔案與模組索引**：
    - **`todo_module.py`（獨立 To-Do 前後端藍圖模組 `todo_bp`）**：
      - `TODO_MODULE 1/5` & `2/5`：中英文星期（`sun`/`星期日`）、`XX號`（小於今日自動順延下月）、`X月X日` 與相對日期規則解析引擎（`_rule_parse_todo`）及 ISO UTC+8 時間標準化（`_norm_todo_dt`）。
      - `TODO_MODULE 3/5`：`to-do` 4 欄 Google Sheets 讀寫、四層智慧分組排序（當日置頂 → 無日期 → 未來日期 → 已過期 → 已完成沉底）與 AI 備援解析（`parse_todo_items`）。
      - `TODO_MODULE 4/5`：Flask 路由（`/api/todos`、`/api/todo_add`、`/api/todo_edit`、`/api/todo_toggle`）。
-     - `TODO_MODULE 5/5`：前端獨立 `TODO_JS` 引擎（無日期項目使用隱形全形空白前綴與有日期項目垂直對齊、四層排序保護、拖曳手柄 `⠿` 上下拉推調序 `localStorage["butler_todo_order"]`）。
+     - `TODO_MODULE 5/5`：前端獨立 `TODO_JS` 引擎（頂部標題顯示星期 `📌 To-Do YYYY-MM-DD 星期幾`、無日期項目使用隱形全形空白前綴與有日期項目垂直對齊、四層排序保護、拖曳手柄 `⠿` 上下拉推調序 `localStorage["butler_todo_order"]`）。
+   - **`tag_module.py`（獨立自訂快捷 Tag 藍圖模組 `tag_bp`）**：
+     - `TAG_MODULE 1/4`：Google Sheets `tags` 4 欄（`[TagID, Tag名稱, 預設欄位模板, 建立時間]`）雲端讀寫與快取失效引擎。
+     - `TAG_MODULE 2/4`：Flask 路由（`/api/tags`、`/api/tag_save`、`/api/tag_delete`）。
+     - `TAG_MODULE 3/4` & `4/4`：前端獨立 `TAG_JS` 引擎（雲端同步 `localStorage["butler_custom_tags"]`、可折疊 `tagDrawer` 橫向抽屜、點擊自動填入模板並將光標定位於首個冒號 `：` 後方、`⚙️ 管理` 新增／修改／刪除視窗）。
    - **`main.py` 全檔模組索引（PART 1 至 PART 9 連續無跳號）**：
      - `PART 1/9`：基礎設定、dotenv 載入、`GAS_WEBAPP_URL` 試算表轉接引擎（`ThreadPoolExecutor` 並行讀取 ＋ 20 秒 TTL 快取 ＋ 寫入失效）。
      - `PART 2A & 2B/9`：零硬編碼動態模型抓取 ＋ 雙引擎智慧呼叫（Gemini 12 秒超時快切單輪輪詢 ＋ Groq 免費 API 動態模型無縫接力備援）。
@@ -24,15 +28,14 @@
        - `5B2`：五大分頁結構化解析 Prompt（支援補記過去日期 `YYYY-MM-DD`、動態擴展消費分類、統一項目命名去多餘空格如 `巴士38`、`Inventory` 分離品項與牌子）。
        - `5C`：多模態解析執行與近 30 日綜合問答（禁用 `**` 星號）。
        - `5D`：編號預覽卡片生成（含補記日期標籤 `[MM-DD]`、牌子顯示、`$00.00` 金額格式）與漏填付款方式追問。
-     - `PART 6A/6B/6C/9`：全平台自適應雙主題網頁（`Microsoft JhengHei UI` 中英統一字體、`10px` 俐落小圓角防吃字、手機 `100dvh` / `-webkit-fill-available` 貼齊、電腦滑鼠白底黑字 / 手機深色黑底白字、頂部雙列滿版標籤、內嵌無彈窗 `To-Do` 視圖、全屏 `+Project` 管理頁、可折疊 `Stat` 抽屜）。
-     - `PART 7A/7B/7C/7D/7E/9`：前端完整 `<script>` 引擎（`7D` 直接由 `todo_module` 注入 `TODO_JS`；其餘負責跳秒計時、點擊氣泡靜音複製、`Record` 本地最後 10 條記憶、可折疊 `📊 Stat` 抽屜、精簡按鈕 `📊 Stat` / `📋 Copy` / `✅ OK` / `🗑️ Del`）。
-     - `PART 8A & 8B/9`：PNG 圖示生成（`/icon.png` 五角星與純白 `/blank.png`）、可 Install App 的純白 PWA Manifest、PIN 驗證、首頁與掛載 `todo_bp` 藍圖。
+     - `PART 6A/6B/6C/9`：全平台自適應雙主題網頁（`Microsoft JhengHei UI` 中英統一字體、`10px` 俐落小圓角防吃字、手機 `100dvh` / `-webkit-fill-available` 貼齊、電腦滑鼠白底黑字 / 手機深色黑底白字、頂部雙列滿版標籤、內嵌無彈窗 `To-Do` 視圖、全屏 `+Project` 管理頁、可折疊 `Stat` 與 `Tag` 抽屜）。
+     - `PART 7A/7B/7C/7D/7E/9`：前端完整 `<script>` 引擎（`7D` 由 `todo_module` 與 `tag_module` 注入 `TODO_JS` ＋ `TAG_JS`；其餘負責跳秒計時、點擊氣泡靜音複製、`Record` 本地最後 10 條記憶、可折疊 `📊 Stat` 與 `🏷️ Tag` 抽屜、精簡按鈕 `📊 Stat` / `🏷️ Tag` / `📋 Copy` / `✅ OK` / `🗑️ Del`）。
+     - `PART 8A & 8B/9`：PNG 圖示生成（`/icon.png` 五角星與純白 `/blank.png`）、可 Install App 的純白 PWA Manifest、PIN 驗證、首頁與掛載 `todo_bp` 及 `tag_bp` 藍圖。
      - `PART 9/9`：雲端專案管理路由（新建/改名/刪除）、`/api/chat` 對話主路由與伺服器啟動入口。
 
 ## 二、AI 模型與多模態效能紀律
 1. **禁用舊版 SDK 與寫死型號**：嚴禁使用 `google-generativeai` 或寫死具體模型版本；統一使用新版 `from google import genai` 與 `types.Part.from_bytes()` 封裝圖片，即時透過 `client.models.list()` 動態過濾 `preview/exp/image/tts/audio/live` 等模型，優先選用最新穩定版 `Flash-Lite` / `Flash`。
 2. **12 秒超時快切 ＋ Groq 無縫接力**：Gemini 設定 `http_options={"timeout": 12000}`（12 秒超時）且僅做單輪最多 2 個模型輪詢，避免浪費每日免費 RPD 配額；遇 `429`、`503` 或 `504` 時立即無感切換至 Groq 免費 API（動態抓取 `70b/8b` 文字模型或 `scout/vision` 視覺模型）。
-
 
 # Genie 個人助理系統 — 功能規則、UI 視覺規範與部署（下篇）
 
@@ -46,11 +49,14 @@
      - 正式入表自動回報 `#列號`；調閱 `intake #100-#110` 或 `查紀錄`；關鍵字搜尋最近 30 條 `查 accounting 八達通`、`找 accounting 巴士`、`查 急凍藍莓`（自動轉 `YYYY-MM-DD` 並按欄位寬度垂直對齊）；雙向語序修改/刪除已入表（支援 `改 accounting #78 $38.5` 或 `accounting #78 改 $38.5`）。
    - **零 AI 五大快捷查詢（收納於底部 `📊 Stat` 可折疊抽屜，點開選完自動收合）**：
      - `🥗 Diet`（今日營養進度與動態目標缺口）、`🩺 Body`（最新身體/驗血指標）、`💸 Expense`（當月動態分類與付款方式加總）、`✨ Skin`（近 7 日護膚＋最後 2 次膚況）、`📦 Stock`（分牌子列出餘數，多牌子品項自動加總顯示 `[總計：XX]`）。
+   - **雲端自訂快捷模板 Tag（收納於底部 `🏷️ Tag` 可折疊抽屜，獨立模組 `tag_module.py`）**：
+     - 對應 Google Sheets `tags` 分頁（4 欄：`[TagID, Tag名稱, 預設欄位模板, 建立時間]`），多裝置即時雲端同步。
+     - 點按 `🏷️ Tag` 展開自訂 Tag 抽屜（與 `📊 Stat` 抽屜互斥展開）；點按任何自訂 Tag 自動收起抽屜、填入預設欄位模板並將光標自動定位於首個冒號 `：` 後方；點按 `⚙️ 管理` 可隨時 **➕ 新增**、**✏️ 修改** 或 **🗑️ 刪除** 任何 Tag。
    - **零 AI 指定日期營養統計**：凡問任何指定日期的營養或飲食（如 `12月9日`、`12月9日的蛋白質`、`尋日食咗咩`），於路由頂層直接攔截並由 Python 逐列精準加總，對照 `_calc_smart_targets()` 動態目標（`已攝取 / 應該攝取量`，顯示尚差或 `✅ 已達標`）。
    - **出入庫與牌子/單位**：`Inventory` 6 欄 `[日期, 項目, 牌子, 出入庫數量, 單位, 剩餘]`，僅明確提「入庫/出庫」才觸發，按 `(項目, 牌子)` 獨立累計結餘，支援包裝乘法換算（`30粒x10` → `+300粒`）並沿用歷史單位。對話僅存 `localStorage["butler_record_recent"]`。
 2. **📌 To-Do 內嵌式隨手時間軸清單（獨立模組 `todo_module.py`，對應 Google Sheets `to-do` 4 欄）**：
    - **智能日期與星期解析**：Python 規則引擎優先識別中英文星期（`sun`/`星期日`）、`XX號`（小於今日自動順延至下個月）、`X月X日`、`YYYY-MM-DD` 及相對日期（`今日`/`聽日`/`後日`），自動標準化顯示為 `XX號 星期幾 事項`，複雜語句由 AI 備援換算。
-   - **四層智慧分組排序 ＋ 垂直對齊排版**：當日置頂（暖焦糖高亮）→ 無日期居中（以隱形全形空白前綴對齊有日期項目之標題起點）→ 未來日期（按日期先後順序）→ 已過期（排無日期及未來日期之後）→ 已完成（`done`）沉底；每條左側拖曳手柄 `⠿` 支援同分組內手動上下調位（`localStorage` 記憶）；右側 `✏️` 修改，Tick/Untick 透過 `append` 永久保存；上限 30 條。
+   - **頂部星期顯示與四層智慧排序**：標題自動顯示 `📌 To-Do YYYY-MM-DD 星期幾`；列表嚴格按 **當日置頂（暖焦糖高亮）→ 無日期居中（以隱形全形空白前綴對齊有日期項目之標題起點）→ 未來日期（按日期先後順序）→ 已過期（排無日期及未來日期之後）→ 已完成（`done`）沉底** 排列；每條左側拖曳手柄 `⠿` 支援同分組內手動上下調位（`localStorage` 記憶）；右側 `✏️` 修改，Tick/Untick 透過 `append` 永久保存；上限 30 條。
 3. **🖼️ To Txt（ocr）模式**：純過渡極速辨識通道（無彈窗靜音 `📋 Copy` 與清空畫面），不寫入 `chat_logs`，隱藏專案列。
 4. **💬 Chat 與自訂 Project**：啟用 Google 聯網搜尋（Chat 唯讀參考 `intake`/`accounting`），禁用八股開場白及 `###` / `***` 符號；自訂 Project 支援 `📁 Close`（暫時隱藏標籤保留雲端資料）與 `🗑️ Clear`（確認後徹底刪除雲端資料）。
 
@@ -64,4 +70,4 @@
 ## 五、Render 部署與環境變數
 - **啟動指令**：`python main.py`（監聽 `PORT` 預設 `10000`）；依賴：`flask, google-genai, requests, pytz, python-dotenv`。
 - **環境變數**：`GEMINI_API_KEY`、`GROQ_API_KEY`、`GAS_WEBAPP_URL`、`APP_PIN`（預設 `1110`）、`TARGET_PROTEIN / IRON / WATER / KCAL`。
-- **Google Sheets 8 個標準分頁**：`intake`、`accounting`、`medical record`、`skin care`、`Inventory`、`to-do`、`chat_logs`、`targets`。
+- **Google Sheets 9 個標準分頁**：`intake`、`accounting`、`medical record`、`skin care`、`Inventory`、`to-do`、`tags`、`chat_logs`、`targets`。
