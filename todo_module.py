@@ -235,15 +235,17 @@ def api_todo_toggle():
 
 
 
+
 # === [TODO_MODULE 5/5] START ===
 TODO_JS = """
-(function updateTodoHeaderWeek(){
+function updateTodoHeaderWeek(){
   let now = new Date();
   let wks = ["星期日","星期一","星期二","星期三","星期四","星期五","星期六"];
   let ymd = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-  let hdr = document.querySelector(".td-hdr") || Array.from(document.querySelectorAll("div,span,h1,h2,h3")).find(el => el.children.length === 0 && /To-Do\\s+\\d{4}-\\d{2}-\\d{2}/.test(el.textContent));
+  let hdr = document.getElementById("todoHeader") || document.querySelector(".td-hdr") || Array.from(document.querySelectorAll("div,span,h1,h2,h3,p")).find(el => /To-Do\\s+\\d{4}-\\d{2}-\\d{2}/.test(el.textContent));
   if(hdr) hdr.textContent = "📌 To-Do " + ymd + " " + wks[now.getDay()];
-})();
+}
+document.addEventListener("DOMContentLoaded", updateTodoHeaderWeek);
 function splitTodoDisplay(raw){
   let s = String(raw || "").trim().replace(/^(\\d)號/, "0$1號");
   let m = s.match(/^(\\d{2}號\\s*星期[一二三四五六日天])\\s*(.*)$/);
@@ -305,6 +307,7 @@ function bindTodoDrag(box, row, handle){
   });
 }
 function renderTodoItems(list){
+  updateTodoHeaderWeek();
   let box = document.getElementById("todoList");
   if(!list.length){ box.innerHTML = "<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>"; return; }
   let now = new Date();
@@ -361,5 +364,4 @@ function renderTodoItems(list){
 }
 """
 # === [TODO_MODULE 5/5] END ===
-
 
