@@ -94,12 +94,14 @@ def _norm_todo_dt(val):
 # === [TODO_MODULE 2/4] END ===
 
 
-# === [TODO_MODULE 3/4] START ===
+
+
+# === [TODO_MODULE 3/5] START ===
 def get_genie_todos(sh):
     from main import get_ws_ci, col_val
     ws = get_ws_ci(sh, "to-do")
     if not ws:
-        return []
+        return list()
     hk_today = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
     latest_map = {}
     for idx, r in enumerate(ws.get_all_values(), start=1):
@@ -117,9 +119,12 @@ def get_genie_todos(sh):
         d = x["due"]
         if not d:
             return (1, "", x["row_index"])
-        if d[:10] <= hk_today:
+        ymd = d[:10]
+        if ymd == hk_today:
             return (0, d, x["row_index"])
-        return (2, d, x["row_index"])
+        if ymd > hk_today:
+            return (2, d, x["row_index"])
+        return (3, d, x["row_index"])
 
     valid_items = [v for v in latest_map.values() if v["status"] != "deleted"]
     active = [v for v in valid_items if v["status"] != "done"]
@@ -147,17 +152,18 @@ def parse_todo_items(txt, hk_now):
         raw_j = call_gemini_smart([f"{sys_p}\n日曆：\n" + "\n".join(cal_map) + f"\n輸入：{txt}"], use_search=False, json_mode=True).strip()
         if raw_j.startswith("```"):
             raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
-        items = json.loads(raw_j).get("todos") or []
+        items = json.loads(raw_j).get("todos") or list()
         if items:
             return items
     except Exception:
         pass
     return [{"due": "", "task": txt}]
+# === [TODO_MODULE 3/5] END ===
 
-# === [TODO_MODULE 3/4] END ===
 
 
-# === [TODO_MODULE 4/4] START ===
+
+# === [TODO_MODULE 4/5] START ===
 @todo_bp.route("/api/todos")
 def api_todos():
     from main import check_pin, get_sheet
@@ -204,7 +210,7 @@ def api_todo_edit():
     ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
     try:
         sh = get_sheet()
-        rows = [[old_due, old_task, "deleted", created]] if old_task else []
+        rows = [[old_due, old_task, "deleted", created]] if old_task else list()
         for it in parse_todo_items(new_txt, hk_now):
             if it.get("task"):
                 rows.append([it.get("due", ""), it.get("task"), status, created or ts_full])
@@ -224,7 +230,12 @@ def api_todo_toggle():
     if task_s:
         append_genie_todos(get_sheet(), [[due_s, task_s, new_status, created_s]])
     return jsonify({"ok": True})
+# === [TODO_MODULE 4/5] END ===
 
+
+
+
+# === [TODO_MODULE 5/5] START ===
 TODO_JS = """
 function splitTodoDisplay(raw){
   let s = String(raw || "").trim().replace(/^(\\d)號/, "0$1號");
@@ -234,19 +245,21 @@ function splitTodoDisplay(raw){
 }
 function _tdKey(it){ return (it.due || "") + "|" + (it.task || ""); }
 function _tdGroup(it, tdYmd){
-  if(it.status === "done") return 3;
+  if(it.status === "done") return 4;
   if(!it.due) return 1;
-  return String(it.due).slice(0, 10) <= tdYmd ? 0 : 2;
+  let ymd = String(it.due).slice(0, 10);
+  if(ymd === tdYmd) return 0;
+  return ymd > tdYmd ? 2 : 3;
 }
 function applySavedTodoOrder(list, tdYmd){
-  let ord = [];
-  try { ord = JSON.parse(localStorage.getItem("butler_todo_order") || "[]"); } catch(e) { ord = []; }
-  if(!Array.isArray(ord) || !ord.length) return list;
+  let ord = new Array();
+  try { ord = JSON.parse(localStorage.getItem("butler_todo_order") || "[]"); } catch(e) { ord = new Array(); }
   return list.slice().sort((a, b) => {
     let ga = _tdGroup(a, tdYmd), gb = _tdGroup(b, tdYmd);
     if(ga !== gb) return ga - gb;
-    if(ga === 2 && a.due !== b.due) return String(a.due).localeCompare(String(b.due));
-    let ia = ord.indexOf(_tdKey(a)), ib = ord.indexOf(_tdKey(b));
+    if((ga === 2 || ga === 3) && a.due !== b.due) return String(a.due).localeCompare(String(b.due));
+    let ia = Array.isArray(ord) ? ord.indexOf(_tdKey(a)) : -1;
+    let ib = Array.isArray(ord) ? ord.indexOf(_tdKey(b)) : -1;
     if(ia === -1 && ib === -1) return 0;
     if(ia === -1) return 1;
     if(ib === -1) return -1;
@@ -321,7 +334,7 @@ function renderTodoItems(list){
         });
         let d = await r.json();
         if(!r.ok || d.error) throw new Error(d.error || "修改失敗");
-        renderTodoItems(d.todos || []);
+        renderTodoItems(d.todos || new Array());
       } catch(err) { editBtn.innerText = "✏️"; alert("⚠️ " + err.message); }
     };
     row.onclick = async () => {
@@ -339,4 +352,5 @@ function renderTodoItems(list){
   });
 }
 """
-# === [TODO_MODULE 4/4] END ===
+# === [TODO_MODULE 5/5] END ===
+
