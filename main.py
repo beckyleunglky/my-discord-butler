@@ -1457,10 +1457,8 @@ html.is-pc .td-edit{border-color:#cbd5e1 !important;color:#334155 !important}
 # === [PART 6B/9] END ===
 
 
-
-
 # === [PART 6C/9] START ===
-# 【功能備註】網頁主體HTML結構（頂部導航、聊天區、內嵌To-Do分頁視圖、可折疊Summary抽屜與底部操作輸入列）及HTML_HEAD拼合（C段）
+# 【功能備註】網頁主體HTML結構（頂部導航、聊天區、內嵌To-Do、可折疊Stat與自訂Tag抽屜及底部操作列）及HTML_HEAD拼合（C段）
 HTML_BODY = """<body><div class="app-shell">
 <div class="tabs-wrap">
   <div class="tabs-row" id="fixedTabs"></div>
@@ -1476,6 +1474,7 @@ HTML_BODY = """<body><div class="app-shell">
   <div class="modal-bd" id="todoList">⏳ 載入中...</div>
 </div>
 <div class="sum-drawer" id="chips"></div>
+<div class="sum-drawer" id="tagDrawer" style="overflow-x:auto;-webkit-overflow-scrolling:touch"></div>
 <div class="act-bar top-bd" id="actBar">
   <label class="ico-btn" title="直接影相">📸<input type="file" id="cam" accept="image/*" capture="environment" hidden onchange="handleCam(this)"></label>
   <label class="ico-btn" title="從相冊選擇">🖼️<span class="badge" id="imgBadge">0</span><input type="file" id="imgs" accept="image/*" multiple hidden onchange="updateImgBadge()"></label>
@@ -1490,6 +1489,12 @@ HTML_BODY = """<body><div class="app-shell">
   <div class="modal">
     <div class="modal-hd"><span>📂 所有專案管理</span><button class="p-btn" onclick="closeModal()">✕</button></div>
     <div class="modal-bd" id="projList"></div>
+  </div>
+</div>
+<div class="modal-bg" id="tagModal" onclick="if(event.target===this)closeTagModal()">
+  <div class="modal">
+    <div class="modal-hd"><span>🏷️ 自訂快捷 Tag 管理</span><button class="p-btn" onclick="closeTagModal()">✕</button></div>
+    <div class="modal-bd" id="tagList"></div>
   </div>
 </div>
 """
@@ -1779,9 +1784,8 @@ function openProjectManager(){
 # === [PART 7B/9] END ===
 
 
-
 # === [PART 7C/9] START ===
-# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列四掣切換與可折疊Stat抽屜）
+# 【功能備註】前端核心引擎（C段：專案關閉/刪除、雲端同步載入、頂列四掣切換與可折疊Stat及Tag抽屜）
 HTML_JS_1C = """
 async function closeCurrentProject(){
   let p = getProj(curId);
@@ -1846,7 +1850,7 @@ async function loadAll(keepCur = false){
       } catch(e) {}
     }
     if(!keepCur || (curId !== "todo" && !getProj(curId))) curId = "record";
-    renderTabs(); renderChat();
+    renderTabs(); renderChat(); loadCloudTags();
   } catch(e) {
     clearTimeout(timer);
     stopLoadTick();
@@ -1904,8 +1908,9 @@ function makeChip(label, onclickFn, extraClass){
 }
 
 function toggleSummaryDrawer(){
-  let bar = document.getElementById("chips"), actBar = document.getElementById("actBar");
+  let bar = document.getElementById("chips"), td = document.getElementById("tagDrawer"), actBar = document.getElementById("actBar");
   let isOpen = bar.style.display === "flex";
+  if(td) td.style.display = "none";
   bar.style.display = isOpen ? "none" : "flex";
   if(actBar) actBar.classList.toggle("top-bd", isOpen);
 }
@@ -1919,8 +1924,9 @@ function runSummary(cmd){
 
 function renderChat(){
   let c = document.getElementById("chat"), tdView = document.getElementById("todoView");
-  let bar = document.getElementById("chips"), actBar = document.getElementById("actBar"), actBtns = document.getElementById("actBtns"), inpBar = document.getElementById("inpBar");
+  let bar = document.getElementById("chips"), td = document.getElementById("tagDrawer"), actBar = document.getElementById("actBar"), actBtns = document.getElementById("actBtns"), inpBar = document.getElementById("inpBar");
   bar.style.display = "none";
+  if(td) td.style.display = "none";
   if(curId === "todo"){
     c.style.display = "none";
     actBar.style.display = "none";
@@ -1953,7 +1959,9 @@ function renderChat(){
     bar.appendChild(makeChip("💸 Expense", () => runSummary("Expense"), ""));
     bar.appendChild(makeChip("✨ Skin", () => runSummary("Skin"), ""));
     bar.appendChild(makeChip("📦 Stock", () => runSummary("Inventory"), ""));
+    renderTagDrawer();
     actBtns.appendChild(makeChip("📊 Stat", toggleSummaryDrawer, ""));
+    actBtns.appendChild(makeChip("🏷️ Tag", toggleTagDrawer, ""));
     actBtns.appendChild(makeChip("📋 Copy", copyLastBotMsg, ""));
     actBtns.appendChild(makeChip("✅ OK", () => quick("ok"), "ok"));
     actBtns.appendChild(makeChip("🗑️ Del", () => quick("取消"), ""));
@@ -1986,10 +1994,13 @@ function copyLastBotMsg(btn){
 
 
 
+
+
 # === [PART 7D/9] START ===
-# 【功能備註】前端核心引擎（D1段：由獨立模組 todo_module 注入 To-Do 智能排序與渲染引擎）
+# 【功能備註】前端核心引擎（D1段：由獨立模組 todo_module 與 tag_module 注入前端引擎）
 from todo_module import TODO_JS
-HTML_JS_1D1 = TODO_JS
+from tag_module import TAG_JS
+HTML_JS_1D1 = TODO_JS + "\n" + TAG_JS
 # === [PART 7D/9] END ===
 
 
@@ -2098,9 +2109,11 @@ def check_pin(req_pin):
 
 
 # === [PART 8B/9] START ===
-# 【功能備註】PWA純白啟動Manifest、首頁與掛載獨立To-Do模組藍圖（B段）
+# 【功能備註】PWA純白啟動Manifest、首頁與掛載獨立To-Do及Tag模組藍圖（B段）
 from todo_module import todo_bp
+from tag_module import tag_bp
 app.register_blueprint(todo_bp)
+app.register_blueprint(tag_bp)
 
 @app.route("/icon.png")
 def genie_icon():
