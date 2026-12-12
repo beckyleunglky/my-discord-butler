@@ -847,72 +847,6 @@ def get_recent_30d_records(sh, hk_now):
 
 
 
-
-
-# === [PART 5A3/9] START ===
-# 【功能備註】Genie TO-DO 4欄讀寫、三層排序（當日置頂→無日期→未來日期→已完成沉底）與上限30條引擎
-def _norm_todo_dt(val):
-    s = str(val or "").strip()
-    if not s:
-        return ""
-    m_iso = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})", s)
-    if m_iso:
-        dt = datetime.strptime(f"{m_iso.group(1)} {m_iso.group(2)}", "%Y-%m-%d %H:%M:%S") + timedelta(hours=8)
-        return dt.strftime("%Y-%m-%d %H:%M")
-    m = re.search(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?", s)
-    if m:
-        hh = int(m.group(4)) if m.group(4) else 23
-        mm = int(m.group(5)) if m.group(5) else 59
-        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d} {hh:02d}:{mm:02d}"
-    return s
-
-def get_genie_todos(sh):
-    ws = get_ws_ci(sh, "to-do")
-    if not ws:
-        return list()
-    hk_today = datetime.now(pytz.timezone("Asia/Hong_Kong")).strftime("%Y-%m-%d")
-    latest_map = {}
-    for idx, r in enumerate(ws.get_all_values(), start=1):
-        if not isinstance(r, list) or len(r) < 2:
-            continue
-        c0, task_txt = col_val(r, 0), col_val(r, 1)
-        if c0.startswith("執行時間") or task_txt.startswith("事項內容") or not task_txt:
-            continue
-        status = col_val(r, 2).lower() or "todo"
-        dt_s = _norm_todo_dt(c0)
-        created_s = col_val(r, 3)
-        key = f"{dt_s}|{task_txt}"
-        latest_map[key] = {"row_index": idx, "due": dt_s, "task": task_txt, "status": status, "created": created_s}
-
-    def _todo_sort_key(x):
-        d = x["due"]
-        if not d:
-            return (1, "", x["row_index"])
-        d_day = d[:10]
-        if d_day <= hk_today:
-            return (0, d, x["row_index"])
-        return (2, d, x["row_index"])
-
-    valid_items = [v for v in latest_map.values() if v["status"] != "deleted"]
-    active = [v for v in valid_items if v["status"] != "done"]
-    done_list = [v for v in valid_items if v["status"] == "done"]
-    active.sort(key=_todo_sort_key)
-    return (active + done_list[-6:])[:30]
-
-def append_genie_todos(sh, rows):
-    ws = get_ws_ci(sh, "to-do")
-    if not ws:
-        ws = sh.add_worksheet(title="to-do", rows=1000, cols=4)
-        ws.append_row(["執行時間(YYYY-MM-DD HH:MM)", "事項內容", "狀態(todo/done)", "建立時間"], value_input_option="USER_ENTERED")
-    for r in rows:
-        ws.append_row(r, value_input_option="USER_ENTERED")
-# === [PART 5A3/9] END ===
-
-
-
-
-
-
 # === [PART 5A4/9] START ===
 # 【功能備註】五大分頁 #列號 區間查詢、關鍵字搜尋（整齊對齊與\$00.00金額格式）與已入表紀錄精準修改/刪除引擎
 SHEET_ALIASES = {
@@ -2052,120 +1986,10 @@ function copyLastBotMsg(btn){
 
 
 
-
-
-
 # === [PART 7D/9] START ===
-# 【功能備註】前端核心引擎（D1段：To-Do自訂排序記憶、手機觸控＋電腦滑鼠上下拉推手柄⠿與清單渲染）
-HTML_JS_1D1 = """
-function splitTodoDisplay(raw){
-  let s = String(raw || "").trim().replace(/^(\\d)號/, "0$1號");
-  let m = s.match(/^(\\d{2}號\\s*星期[一二三四五六日天])\\s*(.*)$/);
-  if(m) return {prefix: m[1].replace(/\\s+/g, " "), title: m[2] || ""};
-  return {prefix: "", title: s};
-}
-function _tdKey(it){ return (it.due || "") + "|" + (it.task || ""); }
-function applySavedTodoOrder(list){
-  let ord = [];
-  try { ord = JSON.parse(localStorage.getItem("butler_todo_order") || "[]"); } catch(e) { ord = []; }
-  if(!Array.isArray(ord) || !ord.length) return list;
-  let active = list.filter(x => x.status !== "done");
-  let done = list.filter(x => x.status === "done");
-  active.sort((a, b) => {
-    let ia = ord.indexOf(_tdKey(a)), ib = ord.indexOf(_tdKey(b));
-    if(ia === -1 && ib === -1) return 0;
-    if(ia === -1) return 1;
-    if(ib === -1) return -1;
-    return ia - ib;
-  });
-  return active.concat(done);
-}
-function saveTodoDomOrder(){
-  let keys = Array.from(document.querySelectorAll("#todoList .td-item")).map(el => el.dataset.key).filter(Boolean);
-  try { localStorage.setItem("butler_todo_order", JSON.stringify(keys)); } catch(e) {}
-}
-function bindTodoDrag(box, row, handle){
-  let dragging = false, startY = 0;
-  function onMove(clientY){
-    if(!dragging) return;
-    row.style.transform = "translateY(" + (clientY - startY) + "px)";
-    let siblings = Array.from(box.querySelectorAll(".td-item:not(.td-dragging)"));
-    for(let sib of siblings){
-      let rect = sib.getBoundingClientRect();
-      if(clientY < rect.top + rect.height / 2){ box.insertBefore(row, sib); startY = clientY; row.style.transform = "translateY(0)"; return; }
-    }
-    box.appendChild(row); startY = clientY; row.style.transform = "translateY(0)";
-  }
-  function onEnd(){
-    if(!dragging) return;
-    dragging = false; row.classList.remove("td-dragging"); row.style.transform = ""; row.style.zIndex = "";
-    saveTodoDomOrder();
-  }
-  handle.addEventListener("touchstart", e => { e.stopPropagation(); dragging = true; startY = e.touches[0].clientY; row.classList.add("td-dragging"); row.style.zIndex = "20"; }, {passive: true});
-  handle.addEventListener("touchmove", e => { if(dragging){ e.preventDefault(); onMove(e.touches[0].clientY); } }, {passive: false});
-  handle.addEventListener("touchend", onEnd);
-  handle.addEventListener("mousedown", e => {
-    e.stopPropagation(); e.preventDefault(); dragging = true; startY = e.clientY; row.classList.add("td-dragging"); row.style.zIndex = "20";
-    let mm = ev => onMove(ev.clientY);
-    let mu = () => { window.removeEventListener("mousemove", mm); window.removeEventListener("mouseup", mu); onEnd(); };
-    window.addEventListener("mousemove", mm); window.addEventListener("mouseup", mu);
-  });
-}
-function renderTodoItems(list){
-  let box = document.getElementById("todoList");
-  if(!list.length){ box.innerHTML = "<div style='text-align:center;padding:20px;color:#94a3b8'>目前沒有待辦事項</div>"; return; }
-  list = applySavedTodoOrder(list);
-  box.innerHTML = "";
-  let now = new Date();
-  let tdPref = String(now.getDate()).padStart(2, "0") + "號";
-  let tdYmd = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-  list.forEach(it => {
-    let isDone = it.status === "done";
-    let parts = splitTodoDisplay(it.task);
-    let isToday = (parts.prefix && parts.prefix.startsWith(tdPref)) || (it.due && String(it.due).startsWith(tdYmd));
-    let row = document.createElement("div");
-    row.className = "td-item" + (isToday && !isDone ? " today" : "") + (isDone ? " done" : "");
-    row.dataset.key = _tdKey(it);
-    row.innerHTML = "<span class='td-drag' title='按住上下拖曳排序' style='cursor:grab;opacity:.55;padding:2px 4px;font-size:16px;user-select:none;touch-action:none'>⠿</span><div class='td-chk'>" + (isDone ? "✅" : "⬜") + "</div>" + (parts.prefix ? "<div class='td-prefix'></div>" : "") + "<div class='td-title'></div><button class='td-edit' title='修改'>✏️</button>";
-    if(parts.prefix) row.querySelector(".td-prefix").innerText = parts.prefix;
-    row.querySelector(".td-title").innerText = parts.title;
-    let dragEl = row.querySelector(".td-drag");
-    dragEl.onclick = e => e.stopPropagation();
-    bindTodoDrag(box, row, dragEl);
-    let editBtn = row.querySelector(".td-edit");
-    editBtn.onclick = async (e) => {
-      e.stopPropagation();
-      let newTxt = prompt("修改待辦內容（如輸入新日期/星期會自動更新排序）：", it.task);
-      if(newTxt === null) return;
-      newTxt = newTxt.trim();
-      if(!newTxt || newTxt === it.task) return;
-      editBtn.innerText = "⏳";
-      try {
-        let r = await fetch("/api/todo_edit", {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({pin: pin, old_due: it.due, old_task: it.task, new_text: newTxt, status: isDone ? "done" : "todo", created: it.created})
-        });
-        let d = await r.json();
-        if(!r.ok || d.error) throw new Error(d.error || "修改失敗");
-        renderTodoItems(d.todos || []);
-      } catch(err) { editBtn.innerText = "✏️"; alert("⚠️ " + err.message); }
-    };
-    row.onclick = async () => {
-      isDone = !isDone;
-      row.classList.toggle("done", isDone);
-      row.classList.toggle("today", isToday && !isDone);
-      row.querySelector(".td-chk").innerText = isDone ? "✅" : "⬜";
-      await fetch("/api/todo_toggle", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({pin: pin, due: it.due, task: it.task, status: isDone ? "done" : "todo", created: it.created})
-      });
-    };
-    box.appendChild(row);
-  });
-}
-"""
+# 【功能備註】前端核心引擎（D1段：由獨立模組 todo_module 注入 To-Do 智能排序與渲染引擎）
+from todo_module import TODO_JS
+HTML_JS_1D1 = TODO_JS
 # === [PART 7D/9] END ===
 
 
@@ -2218,10 +2042,8 @@ HTML_APP = HTML_HEAD + HTML_JS_1
 
 
 
-
-
 # === [PART 8A/9] START ===
-# 【功能備註】PNG圖示生成（五角星與純白啟動底圖）、PIN驗證與To-Do解析（A段）
+# 【功能備註】PNG圖示生成（五角星與純白啟動底圖）與PIN驗證（A段）
 def build_blank_png():
     import zlib, struct
     w, h = 192, 192
@@ -2232,7 +2054,7 @@ def build_blank_png():
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
     ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    return b"\x89PNG\(\r\\)n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
 def build_genie_png():
     import zlib, struct, math
@@ -2264,52 +2086,22 @@ def build_genie_png():
     def chunk(tag, data):
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
     ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    return b"\x89PNG\(\r\\)n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
 
 def check_pin(req_pin):
     expected = os.environ.get("APP_PIN", "").strip()
     return (not expected) or (str(req_pin or "").strip() == expected)
-
-def _parse_todo_items(txt, hk_now):
-    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    wk_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-    cal_map = [f"{'今日' if i==0 else ('明日' if i==1 else ('後日' if i==2 else ''))} {(hk_now+timedelta(days=i)).strftime('%Y-%m-%d')} = {(hk_now+timedelta(days=i)).day:02d}號 {wk_zh[(hk_now+timedelta(days=i)).weekday()]}".strip() for i in range(8)]
-    sys_p = (
-        '你係隨手待辦記錄員。嚴格遵守：\n'
-        '1. 只忠實記錄用戶明確寫出的事項，嚴禁自行腦補、延伸或拆分成未提及的步驟。\n'
-        '2. 是否有日期時間判斷：\n'
-        '   - 若用戶有提及日期、星期或時間，對照未來7日精準日曆換算，task 統一為兩位數日期「XX號 星期幾 事項」，due 填「YYYY-MM-DD HH:MM」。\n'
-        '   - 若用戶完全沒有提及任何日期、星期或時間，due 留空字串 ""，task 原汁原味保留用戶文字（絕不強加日期或星期）。\n'
-        '輸出純 JSON：{"todos":[{"due":"YYYY-MM-DD HH:MM 或空字串","task":"事項內容"}]}。'
-    )
-    items = []
-    try:
-        user_p = f"{sys_p}\n\n目前香港時間：{ts_full}\n未來7日精準日曆：\n" + "\n".join(cal_map) + f"\n用戶輸入：{txt}"
-        raw_j = call_gemini_smart([user_p], use_search=False, json_mode=True).strip()
-        if raw_j.startswith("```"):
-            raw_j = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_j, flags=re.S).strip()
-        items = json.loads(raw_j).get("todos") or []
-    except Exception:
-        items = []
-
-    if not items:
-        has_time = bool(re.search(r"(\d{1,2}號|星期[一二三四五六日天]|今日|明日|聽日|後日|今晚|聽晚|朝早|中午|下午|下晝|傍晚)", txt))
-        if has_time:
-            today_prefix = f"{hk_now.day:02d}號 {wk_zh[hk_now.weekday()]}"
-            fb_task = txt if re.match(r"^\d{1,2}號", txt) else f"{today_prefix} {txt}"
-            items = [{"due": f"{hk_now.strftime('%Y-%m-%d')} 23:59", "task": fb_task}]
-        else:
-            items = [{"due": "", "task": txt}]
-    return items
 # === [PART 8A/9] END ===
 
 
 
 
 
-
 # === [PART 8B/9] START ===
-# 【功能備註】PWA純白啟動Manifest（支援Install App）、首頁與To-Do讀寫/修改/勾選路由（B段）
+# 【功能備註】PWA純白啟動Manifest、首頁與掛載獨立To-Do模組藍圖（B段）
+from todo_module import todo_bp
+app.register_blueprint(todo_bp)
+
 @app.route("/icon.png")
 def genie_icon():
     from flask import Response
@@ -2348,70 +2140,8 @@ def api_dash():
         return jsonify({"projects": load_cloud_projects()})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
-@app.route("/api/todos")
-def api_todos():
-    if not check_pin(request.args.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    try:
-        return jsonify({"todos": get_genie_todos(get_sheet())})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@app.route("/api/todo_add", methods=["POST"])
-def api_todo_add():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    txt = str(data.get("text", "")).strip()
-    if not txt:
-        return jsonify({"error": "請輸入待辦事項"}), 400
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    try:
-        items = _parse_todo_items(txt, hk_now)
-        rows = [[it.get("due", ""), it.get("task", txt), "todo", ts_full] for it in items if it.get("task")]
-        sh = get_sheet()
-        append_genie_todos(sh, rows)
-        return jsonify({"todos": get_genie_todos(sh)})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@app.route("/api/todo_edit", methods=["POST"])
-def api_todo_edit():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    new_txt = str(data.get("new_text", "")).strip()
-    if not new_txt:
-        return jsonify({"error": "內容不可為空"}), 400
-    old_due, old_task = str(data.get("old_due", "")).strip(), str(data.get("old_task", "")).strip()
-    status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
-    created = str(data.get("created", "")).strip()
-    hk_now = datetime.now(pytz.timezone("Asia/Hong_Kong"))
-    ts_full = hk_now.strftime("%Y-%m-%d %H:%M")
-    try:
-        sh = get_sheet()
-        rows = [[old_due, old_task, "deleted", created]] if old_task else []
-        for it in _parse_todo_items(new_txt, hk_now):
-            if it.get("task"):
-                rows.append([it.get("due", ""), it.get("task"), status, created or ts_full])
-        append_genie_todos(sh, rows)
-        return jsonify({"todos": get_genie_todos(sh)})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@app.route("/api/todo_toggle", methods=["POST"])
-def api_todo_toggle():
-    data = request.get_json(silent=True) or {}
-    if not check_pin(data.get("pin")):
-        return jsonify({"error": "Unauthorized"}), 401
-    new_status = "done" if str(data.get("status", "")).strip() == "done" else "todo"
-    due_s, task_s, created_s = str(data.get("due", "")).strip(), str(data.get("task", "")).strip(), str(data.get("created", "")).strip()
-    if task_s:
-        append_genie_todos(get_sheet(), [[due_s, task_s, new_status, created_s]])
-    return jsonify({"ok": True})
 # === [PART 8B/9] END ===
+
 
 
 
