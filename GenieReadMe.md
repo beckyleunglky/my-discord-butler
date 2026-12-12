@@ -1,28 +1,33 @@
 # Genie 個人助理系統 — 應用程式規格、雲端運維與 AI 協作總綱（上篇）
 
 ## 一、AI 程式碼分段與協作紀律
-1. **嚴格短分段輸出**：凡修改或輸出程式碼（含本文件），超過 40-50 行必須按功能拆分為獨立短分段（如 `PART 5A/9`、`PART 5A1/9`、`PART 5B1/9`），每段加上清晰起止標記（`# === [PART X/9] START/END ===`）與一行中文功能備註；修改任何分段必須輸出 **100% 完整獨立逐行版**供直接覆蓋，絕不省略行數。
+1. **嚴格短分段輸出**：凡修改或輸出程式碼（含本文件），超過 40-50 行必須按功能拆分為獨立短分段（如 `PART 5A/9`、`TODO_MODULE 1/5`），每段加上清晰起止標記（`# === [PART X/9] START/END ===` 或 `# === [TODO_MODULE X/5] START/END ===`）與一行中文功能備註；修改任何分段必須輸出 **100% 完整獨立逐行版**供直接覆蓋，絕不省略行數。
 2. **模組自足原則**：跨分段使用的標準庫（如 `timedelta`）必須在該分段頂部獨立導入，避免依賴前置分段。
-3. **`main.py` 全檔模組索引（PART 1 至 PART 9 連續無跳號）**：
-   - `PART 1/9`：基礎設定、dotenv 載入、`GAS_WEBAPP_URL` 試算表轉接引擎（`ThreadPoolExecutor` 並行讀取 ＋ 20 秒 TTL 快取 ＋ 寫入失效）。
-   - `PART 2A & 2B/9`：零硬編碼動態模型抓取 ＋ 雙引擎智慧呼叫（Gemini 12 秒超時快切單輪輪詢 ＋ Groq 免費 API 動態模型無縫接力備援）。
-   - `PART 3/9`：雲端專案與 `chat_logs` 6 欄資料庫操作（非同步背景線程寫入）。
-   - `PART 4A/4B/4C/9`：Daily Analysis（`timedelta` 獨立導入、ISO UTC+8 轉換、體重/血紅素動態目標 `_calc_smart_targets`）、`_b64_to_part` 圖片封裝、`To Txt` 極速 OCR 與 `Chat/Project` 聯網問答。
-   - `PART 5A/5A1/5A2/5A3/5A4/9`：
-     - `5A`：`Inventory` 6 欄（含牌子）分牌子結餘計算與 `[總計：XX]` 雙層統計、日期解析輔助。
-     - `5A1`：五大分頁正式寫入 Google Sheets（支援補記指定日期並自動回報 `#列號`）。
-     - `5A2`：零 AI 快速查詢（`Body` / `Expense` 統一 `$00.00` 兩位小數 / `Skin`）與近 30 日明細讀取。
-     - `5A3`：`to-do` 4 欄讀寫、三層智慧分組排序（當日置頂 → 無日期 → 未來日期 → 已完成沉底）與上限 30 條。
-     - `5A4`：`#列號` 區間查詢、關鍵字搜尋（`查/找 分頁 關鍵字`，最近 30 條、`$00.00` 金額與垂直對齊排版）及雙向語序修改/刪除已入表紀錄。
-   - `PART 5B1/5B2/5C/5D/9`：
-     - `5B1`：Record 路由分流、零 AI 快捷與指定日期營養查詢攔截（`_try_direct_date_nutrition`）、待確認預覽修改上下文。
-     - `5B2`：五大分頁結構化解析 Prompt（支援補記過去日期 `YYYY-MM-DD`、動態擴展消費分類、統一項目命名去多餘空格如 `巴士38`、`Inventory` 分離品項與牌子）。
-     - `5C`：多模態解析執行與近 30 日綜合問答（禁用 `**` 星號）。
-     - `5D`：編號預覽卡片生成（含補記日期標籤 `[MM-DD]`、牌子顯示、`$00.00` 金額格式）與漏填付款方式追問。
-   - `PART 6A/6B/6C/9`：全平台自適應雙主題網頁（`Microsoft JhengHei UI` 中英統一字體、`10px` 俐落小圓角防吃字、手機 `100dvh` / `-webkit-fill-available` 貼齊、電腦滑鼠白底黑字 / 手機深色黑底白字、頂部雙列滿版標籤、內嵌無彈窗 `To-Do` 視圖、全屏 `+Project` 管理頁、可折疊 `Stat` 抽屜）。
-   - `PART 7A/7B/7C/7D/7E/9`：前端完整 `<script>` 引擎（跳秒計時、點擊氣泡靜音複製、`Record` 本地最後 10 條記憶、可折疊 `📊 Stat` 抽屜、精簡按鈕 `📊 Stat` / `📋 Copy` / `✅ OK` / `🗑️ Del`、`To-Do` 拖曳手柄 `⠿` 上下拉推調序與自訂排序記憶 `localStorage["butler_todo_order"]`）。
-   - `PART 8A & 8B/9`：PNG 圖示生成（`/icon.png` 五角星與純白 `/blank.png`）、可 Install App 的純白 PWA Manifest、PIN 驗證、首頁與 `To-Do` 讀寫/修改/勾選 API 路由。
-   - `PART 9/9`：雲端專案管理路由（新建/改名/刪除）、`/api/chat` 對話主路由與伺服器啟動入口。
+3. **全專案檔案與模組索引**：
+   - **`todo_module.py`（獨立 To-Do 前後端藍圖模組 `todo_bp`）**：
+     - `TODO_MODULE 1/5` & `2/5`：中英文星期（`sun`/`星期日`）、`XX號`（小於今日自動順延下月）、`X月X日` 與相對日期規則解析引擎（`_rule_parse_todo`）及 ISO UTC+8 時間標準化（`_norm_todo_dt`）。
+     - `TODO_MODULE 3/5`：`to-do` 4 欄 Google Sheets 讀寫、四層智慧分組排序（當日置頂 → 無日期 → 未來日期 → 已過期 → 已完成沉底）與 AI 備援解析（`parse_todo_items`）。
+     - `TODO_MODULE 4/5`：Flask 路由（`/api/todos`、`/api/todo_add`、`/api/todo_edit`、`/api/todo_toggle`）。
+     - `TODO_MODULE 5/5`：前端獨立 `TODO_JS` 引擎（無日期項目使用隱形全形空白前綴與有日期項目垂直對齊、四層排序保護、拖曳手柄 `⠿` 上下拉推調序 `localStorage["butler_todo_order"]`）。
+   - **`main.py` 全檔模組索引（PART 1 至 PART 9 連續無跳號）**：
+     - `PART 1/9`：基礎設定、dotenv 載入、`GAS_WEBAPP_URL` 試算表轉接引擎（`ThreadPoolExecutor` 並行讀取 ＋ 20 秒 TTL 快取 ＋ 寫入失效）。
+     - `PART 2A & 2B/9`：零硬編碼動態模型抓取 ＋ 雙引擎智慧呼叫（Gemini 12 秒超時快切單輪輪詢 ＋ Groq 免費 API 動態模型無縫接力備援）。
+     - `PART 3/9`：雲端專案與 `chat_logs` 6 欄資料庫操作（非同步背景線程寫入）。
+     - `PART 4A/4B/4C/9`：Daily Analysis（`timedelta` 獨立導入、ISO UTC+8 轉換、體重/血紅素動態目標 `_calc_smart_targets`）、`_b64_to_part` 圖片封裝、`To Txt` 極速 OCR 與 `Chat/Project` 聯網問答。
+     - `PART 5A/5A1/5A2/5A4/9`（原 `5A3` 已抽離至 `todo_module.py`）：
+       - `5A`：`Inventory` 6 欄（含牌子）分牌子結餘計算與 `[總計：XX]` 雙層統計、日期解析輔助。
+       - `5A1`：五大分頁正式寫入 Google Sheets（支援補記指定日期並自動回報 `#列號`）。
+       - `5A2`：零 AI 快速查詢（`Body` / `Expense` 統一 `$00.00` 兩位小數 / `Skin`）與近 30 日明細讀取。
+       - `5A4`：`#列號` 區間查詢、關鍵字搜尋（`查/找 分頁 關鍵字`，最近 30 條、`$00.00` 金額與垂直對齊排版）及雙向語序修改/刪除已入表紀錄。
+     - `PART 5B1/5B2/5C/5D/9`：
+       - `5B1`：Record 路由分流、零 AI 快捷與指定日期營養查詢攔截（`_try_direct_date_nutrition`）、待確認預覽修改上下文。
+       - `5B2`：五大分頁結構化解析 Prompt（支援補記過去日期 `YYYY-MM-DD`、動態擴展消費分類、統一項目命名去多餘空格如 `巴士38`、`Inventory` 分離品項與牌子）。
+       - `5C`：多模態解析執行與近 30 日綜合問答（禁用 `**` 星號）。
+       - `5D`：編號預覽卡片生成（含補記日期標籤 `[MM-DD]`、牌子顯示、`$00.00` 金額格式）與漏填付款方式追問。
+     - `PART 6A/6B/6C/9`：全平台自適應雙主題網頁（`Microsoft JhengHei UI` 中英統一字體、`10px` 俐落小圓角防吃字、手機 `100dvh` / `-webkit-fill-available` 貼齊、電腦滑鼠白底黑字 / 手機深色黑底白字、頂部雙列滿版標籤、內嵌無彈窗 `To-Do` 視圖、全屏 `+Project` 管理頁、可折疊 `Stat` 抽屜）。
+     - `PART 7A/7B/7C/7D/7E/9`：前端完整 `<script>` 引擎（`7D` 直接由 `todo_module` 注入 `TODO_JS`；其餘負責跳秒計時、點擊氣泡靜音複製、`Record` 本地最後 10 條記憶、可折疊 `📊 Stat` 抽屜、精簡按鈕 `📊 Stat` / `📋 Copy` / `✅ OK` / `🗑️ Del`）。
+     - `PART 8A & 8B/9`：PNG 圖示生成（`/icon.png` 五角星與純白 `/blank.png`）、可 Install App 的純白 PWA Manifest、PIN 驗證、首頁與掛載 `todo_bp` 藍圖。
+     - `PART 9/9`：雲端專案管理路由（新建/改名/刪除）、`/api/chat` 對話主路由與伺服器啟動入口。
 
 ## 二、AI 模型與多模態效能紀律
 1. **禁用舊版 SDK 與寫死型號**：嚴禁使用 `google-generativeai` 或寫死具體模型版本；統一使用新版 `from google import genai` 與 `types.Part.from_bytes()` 封裝圖片，即時透過 `client.models.list()` 動態過濾 `preview/exp/image/tts/audio/live` 等模型，優先選用最新穩定版 `Flash-Lite` / `Flash`。
@@ -43,9 +48,9 @@
      - `🥗 Diet`（今日營養進度與動態目標缺口）、`🩺 Body`（最新身體/驗血指標）、`💸 Expense`（當月動態分類與付款方式加總）、`✨ Skin`（近 7 日護膚＋最後 2 次膚況）、`📦 Stock`（分牌子列出餘數，多牌子品項自動加總顯示 `[總計：XX]`）。
    - **零 AI 指定日期營養統計**：凡問任何指定日期的營養或飲食（如 `12月9日`、`12月9日的蛋白質`、`尋日食咗咩`），於路由頂層直接攔截並由 Python 逐列精準加總，對照 `_calc_smart_targets()` 動態目標（`已攝取 / 應該攝取量`，顯示尚差或 `✅ 已達標`）。
    - **出入庫與牌子/單位**：`Inventory` 6 欄 `[日期, 項目, 牌子, 出入庫數量, 單位, 剩餘]`，僅明確提「入庫/出庫」才觸發，按 `(項目, 牌子)` 獨立累計結餘，支援包裝乘法換算（`30粒x10` → `+300粒`）並沿用歷史單位。對話僅存 `localStorage["butler_record_recent"]`。
-2. **📌 To-Do 內嵌式隨手時間軸清單（Google Sheets `to-do` 分頁，嚴格 4 欄）**：
-   - 無彈窗內嵌視圖（`#todoView`），動態日期標題，支援無日期無限期事項及未來 7 日精準日曆格式化。
-   - **三層智慧分組排序 ＋ 手動上下拉推調序**：當日（及已過期）置頂（暖焦糖高亮）→ 無日期居中 → 未來日期由近至遠 → 已完成（`done`）沉底；每條左側配置拖曳手柄 `⠿` 支援手機觸控與電腦滑鼠上下調位（`localStorage` 記憶）；右側 `✏️` 修改，Tick/Untick 透過 `append` 永久保存；上限 30 條。
+2. **📌 To-Do 內嵌式隨手時間軸清單（獨立模組 `todo_module.py`，對應 Google Sheets `to-do` 4 欄）**：
+   - **智能日期與星期解析**：Python 規則引擎優先識別中英文星期（`sun`/`星期日`）、`XX號`（小於今日自動順延至下個月）、`X月X日`、`YYYY-MM-DD` 及相對日期（`今日`/`聽日`/`後日`），自動標準化顯示為 `XX號 星期幾 事項`，複雜語句由 AI 備援換算。
+   - **四層智慧分組排序 ＋ 垂直對齊排版**：當日置頂（暖焦糖高亮）→ 無日期居中（以隱形全形空白前綴對齊有日期項目之標題起點）→ 未來日期（按日期先後順序）→ 已過期（排無日期及未來日期之後）→ 已完成（`done`）沉底；每條左側拖曳手柄 `⠿` 支援同分組內手動上下調位（`localStorage` 記憶）；右側 `✏️` 修改，Tick/Untick 透過 `append` 永久保存；上限 30 條。
 3. **🖼️ To Txt（ocr）模式**：純過渡極速辨識通道（無彈窗靜音 `📋 Copy` 與清空畫面），不寫入 `chat_logs`，隱藏專案列。
 4. **💬 Chat 與自訂 Project**：啟用 Google 聯網搜尋（Chat 唯讀參考 `intake`/`accounting`），禁用八股開場白及 `###` / `***` 符號；自訂 Project 支援 `📁 Close`（暫時隱藏標籤保留雲端資料）與 `🗑️ Clear`（確認後徹底刪除雲端資料）。
 
